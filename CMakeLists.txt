@@ -37,6 +37,15 @@ target_sources(RecompiledFuncs PRIVATE ${FUNC_SOURCES} ${CMAKE_SOURCE_DIR}/src/p
 target_include_directories(RecompiledFuncs PRIVATE ${RUNTIME_INCLUDES} ${CMAKE_SOURCE_DIR}/RecompiledFuncs)
 target_compile_options(RecompiledFuncs PRIVATE -fno-strict-aliasing -Wno-unused-variable -Wno-unused-but-set-variable -Wno-implicit-function-declaration -Wno-all)
 
+# the menu font (Anton, SIL Open Font License), embedded as a C array
+set(FONT_TTF ${CMAKE_SOURCE_DIR}/assets/fonts/Anton-Regular.ttf)
+set(FONT_H ${CMAKE_BINARY_DIR}/generated/font_anton.h)
+file(READ ${FONT_TTF} FONT_HEX HEX)
+string(LENGTH "${FONT_HEX}" FONT_HEX_LEN)
+math(EXPR FONT_SIZE "${FONT_HEX_LEN} / 2")
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," FONT_ARRAY "${FONT_HEX}")
+file(WRITE ${FONT_H} "#pragma once\nstatic const unsigned char FONT_ANTON[] = {${FONT_ARRAY}};\nstatic const unsigned long FONT_ANTON_SIZE = ${FONT_SIZE};\n")
+
 add_executable(RR64Recomp
     src/main.cpp
     src/render.cpp
@@ -48,7 +57,11 @@ add_executable(RR64Recomp
     RecompiledFuncs/lookup.cpp)
 target_include_directories(RR64Recomp PRIVATE ${RUNTIME_INCLUDES} ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/RecompiledFuncs
     ${CMAKE_SOURCE_DIR}/lib/rt64/src ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/hlslpp/include
-    ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/plume ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/imgui ${CMAKE_BINARY_DIR}/rt64/src)
+    ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/plume ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/imgui ${CMAKE_BINARY_DIR}/rt64/src ${CMAKE_BINARY_DIR}/generated)
+target_compile_definitions(RR64Recomp PRIVATE VK_NO_PROTOTYPES IMGUI_IMPL_VULKAN_NO_PROTOTYPES HLSL_CPU)
+if(RT64_SDL_WINDOW_VULKAN AND NOT WIN32)
+    target_compile_definitions(RR64Recomp PRIVATE PLUME_SDL_VULKAN_ENABLED RT64_SDL_WINDOW_VULKAN)
+endif()
 target_link_libraries(RR64Recomp PRIVATE RecompiledFuncs librecomp ultramodern rt64)
 
 if (ANDROID)

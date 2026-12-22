@@ -109,6 +109,10 @@ static ultramodern::renderer::WindowHandle create_window(ultramodern::gfx_callba
     window = SDL_CreateWindow("Road Rash 64: Recompiled", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1280, 720, flags);
 #endif
     if (!window) { fprintf(stderr, "SDL window: %s\n", SDL_GetError()); exit(1); }
+    rr64::menu_set_window(window);
+#if !defined(__ANDROID__)
+    if (rr64::settings().fullscreen) SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP);
+#endif
 #ifdef _WIN32
     SDL_SysWMinfo info; SDL_VERSION(&info.version); SDL_GetWindowWMInfo(window, &info);
     return ultramodern::renderer::WindowHandle{ info.info.win.window, GetCurrentThreadId() };
@@ -147,6 +151,7 @@ static void update_gfx(void*) {
         if (rr64::menu_handle_event(&e)) continue;
         rr64::input_handle_event(&e);
     }
+    rr64::menu_main_thread();
 }
 
 static RspUcodeFunc* get_rsp_microcode(const OSTask* task) {
@@ -160,7 +165,7 @@ static void message_box(const char* msg) {
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Road Rash 64", msg, window);
 }
 
-static void vi_callback() {}
+static void vi_callback() { rr64::apply_cheats(rr64::rdram()); }
 
 #ifdef __ANDROID__
 extern "C" int SDL_main(int argc, char** argv) {

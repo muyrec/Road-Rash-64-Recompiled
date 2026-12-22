@@ -15,7 +15,7 @@ static std::filesystem::path bind_file;
 static std::array<rr64::Binding, size_t(Button::Count)> binds;
 static std::mutex mtx;
 static std::vector<SDL_GameController*> pads;
-static std::atomic<int> rebind_target{ -1 };
+static std::atomic<int> g_rebind{ -1 };
 static std::atomic<uint16_t> touch_buttons{ 0 };
 static std::atomic<float> touch_x{ 0 }, touch_y{ 0 };
 static uint16_t cur_buttons = 0; static float cur_x = 0, cur_y = 0;
@@ -51,8 +51,9 @@ static void defaults() {
 }
 void rr64::reset_bindings() { std::lock_guard l{ mtx }; defaults(); }
 rr64::Binding rr64::get_binding(Button b) { std::lock_guard l{ mtx }; return binds[size_t(b)]; }
-void rr64::start_rebind(Button b) { rebind_target = int(b); }
-bool rr64::rebinding() { return rebind_target >= 0; }
+void rr64::start_rebind(Button b) { g_rebind = int(b); }
+bool rr64::rebinding() { return g_rebind >= 0; }
+int rr64::rebind_target() { return g_rebind; }
 
 void rr64::save_bindings() {
     nlohmann::json j = nlohmann::json::array();
@@ -80,17 +81,17 @@ static void open_pads() {
 void rr64::input_handle_event(const void* ev) {
     const SDL_Event& e = *static_cast<const SDL_Event*>(ev);
     if (e.type == SDL_CONTROLLERDEVICEADDED || e.type == SDL_CONTROLLERDEVICEREMOVED) { std::lock_guard l{ mtx }; open_pads(); return; }
-    int t = rebind_target;
+    int t = g_rebind;
     if (t < 0) return;
     std::lock_guard l{ mtx };
     auto& b = binds[size_t(t)];
     if (e.type == SDL_KEYDOWN && !e.key.repeat) {
         if (e.key.keysym.scancode != SDL_SCANCODE_ESCAPE) b.key = e.key.keysym.scancode;
-        rebind_target = -1;
+        g_rebind = -1;
     } else if (e.type == SDL_CONTROLLERBUTTONDOWN) {
-        b.pad_button = e.cbutton.button; b.pad_axis = -1; b.axis_dir = 0; rebind_target = -1;
+        b.pad_button = e.cbutton.button; b.pad_axis = -1; b.axis_dir = 0; g_rebind = -1;
     } else if (e.type == SDL_CONTROLLERAXISMOTION && std::abs(e.caxis.value) > 24000) {
-        b.pad_axis = e.caxis.axis; b.axis_dir = e.caxis.value > 0 ? 1 : -1; b.pad_button = -1; rebind_target = -1;
+        b.pad_axis = e.caxis.axis; b.axis_dir = e.caxis.value > 0 ? 1 : -1; b.pad_button = -1; g_rebind = -1;
     }
 }
 
@@ -101,7 +102,7 @@ void rr64::poll_input() {
     if (pads.empty() && SDL_NumJoysticks() > 0) open_pads();
     const uint8_t* keys = SDL_GetKeyboardState(nullptr);
     uint16_t buttons = 0; float sx = 0, sy = 0;
-    bool menu = rr64::menu_open() || rebind_target >= 0;
+    bool menu = rr64::menu_open() || g_rebind >= 0;
     for (size_t i = 0; i < binds.size() && !menu; i++) {
         const auto& b = binds[i]; float v = 0;
         if (b.key >= 0 && keys[b.key]) v = 1;
@@ -139,6 +140,7 @@ bool rr64::get_input(int controller, uint16_t* buttons, float* x, float* y) {
 }
 void rr64::set_rumble(int controller, bool on) {
     if (controller != 0) return;
+    if (!rr64::settings().rumble) on = false;
     std::lock_guard l{ mtx };
     for (auto* p : pads) SDL_GameControllerRumble(p, on ? 0xC000 : 0, on ? 0xC000 : 0, on ? 1000 : 0);
 }

@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 #include "ultramodern/ultramodern.hpp"
+struct SDL_Window;
 
 namespace rr64 {
     // render.cpp
@@ -26,11 +27,14 @@ namespace rr64 {
     Binding get_binding(Button b);
     void start_rebind(Button b);                            // next key or pad button pressed is used
     bool rebinding();
+    int rebind_target();                                    // button being changed, or -1
     void reset_bindings();
     void save_bindings();
 
     // menu.cpp: pause menu, settings, cheats, touch controls (ImGui drawn through RT64)
     void menu_install_hooks();
+    void menu_set_window(SDL_Window* window);
+    void menu_main_thread();                                // window changes and quit, on the main thread
     bool menu_open();
     void menu_toggle();
     bool menu_handle_event(const void* sdl_event);         // true: used by the menu
@@ -45,9 +49,12 @@ namespace rr64 {
         bool touch_controls = true;
         float touch_opacity = 0.6f;
         float volume = 1.0f;
+        bool rumble = true;
+        bool fullscreen = false;
     };
     Settings& settings();
     void settings_changed();
     void save_settings();
     std::filesystem::path config_dir();
+    uint8_t* rdram();                                      // the game's RAM (set when the renderer starts)
 }

@@ -18,6 +18,8 @@ static void check_interrupts() {}
 
 using RT64::UserConfiguration;
 static RT64::Application* current_app = nullptr;
+static uint8_t* game_rdram = nullptr;
+uint8_t* rr64::rdram() { return game_rdram; }
 
 // The menu's settings, as RT64 options
 static void apply_settings(RT64::Application* app) {
@@ -27,6 +29,7 @@ static void apply_settings(RT64::Application* app) {
         case 1: u.resolution = UserConfiguration::Resolution::Original; break;
         case 2: u.resolution = UserConfiguration::Resolution::Manual; u.resolutionMultiplier = 2.0; break;
         case 3: u.resolution = UserConfiguration::Resolution::Manual; u.resolutionMultiplier = 3.0; break;
+        case 4: u.resolution = UserConfiguration::Resolution::Manual; u.resolutionMultiplier = 4.0; break;
         default: u.resolution = UserConfiguration::Resolution::WindowIntegerScale; break;
     }
     u.downsampleMultiplier = 1;
@@ -50,6 +53,7 @@ public:
 #else
         core.window = window;
 #endif
+        game_rdram = rdram;
         core.checkInterrupts = check_interrupts;
         core.HEADER = HEADER; core.RDRAM = rdram; core.DMEM = DMEM; core.IMEM = IMEM;
         core.MI_INTR_REG = &MI_INTR_REG;
@@ -66,7 +70,7 @@ public:
         app = std::make_unique<RT64::Application>(core, appConfig);
         apply_settings(app.get());
         app->userConfig.developerMode = developer;
-        app->userConfig.graphicsAPI = UserConfiguration::GraphicsAPI::Automatic;
+        app->userConfig.graphicsAPI = UserConfiguration::GraphicsAPI::Vulkan;
         app->enhancementConfig.f3dex.forceBranch = false;
         app->enhancementConfig.textureLOD.scale = true;
         app->enhancementConfig.presentation.mode = RT64::EnhancementConfiguration::Presentation::Mode::SkipBuffering;
@@ -113,7 +117,11 @@ public:
         app->state->rsp->reset();
         app->processDisplayLists(app->core.RDRAM, 0, 0, true);
     }
-    void update_screen() override { app->updateScreen(); }
+    void update_screen() override {
+        // while the menu is up the game is paused: keep re-presenting the last frame so the menu redraws
+        app->state->debuggerInspector.paused = rr64::menu_open();
+        app->updateScreen();
+    }
     void shutdown() override { if (app) app->end(); }
     uint32_t get_display_framerate() const override { return app->presentQueue->ext.sharedResources->swapChainRate; }
     float get_resolution_scale() const override {
