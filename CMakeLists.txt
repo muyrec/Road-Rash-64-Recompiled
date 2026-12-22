@@ -42,6 +42,7 @@ add_executable(RR64Recomp
     src/render.cpp
     src/overlays.cpp
     src/input.cpp
+    src/pak.cpp
     src/menu.cpp
     rsp/aspMain.cpp
     RecompiledFuncs/lookup.cpp)
