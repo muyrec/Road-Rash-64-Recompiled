@@ -176,6 +176,14 @@ static void update_gfx(void*) {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
         if (e.type == SDL_QUIT) { ultramodern::quit(); return; }
+        if (getenv("RR64_FAKETOUCH") && (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP || (e.type == SDL_MOUSEMOTION && e.motion.state))) {
+            // test aid: turn the mouse into a finger so touch handling can be tried on a PC
+            int w = 1, h = 1; SDL_GetWindowSize(window, &w, &h);
+            int mx = e.type == SDL_MOUSEMOTION ? e.motion.x : e.button.x, my = e.type == SDL_MOUSEMOTION ? e.motion.y : e.button.y;
+            SDL_Event f{}; f.type = e.type == SDL_MOUSEBUTTONDOWN ? SDL_FINGERDOWN : e.type == SDL_MOUSEBUTTONUP ? SDL_FINGERUP : SDL_FINGERMOTION;
+            f.tfinger.fingerId = 1; f.tfinger.x = float(mx) / w; f.tfinger.y = float(my) / h;
+            e = f;
+        }
         if (rr64::menu_handle_event(&e)) continue;
         rr64::input_handle_event(&e);
     }
@@ -207,7 +215,7 @@ int main(int argc, char** argv) {
 #if defined(__ANDROID__)
     cfg_dir = SDL_AndroidGetInternalStoragePath();
     rr64::crash_reports_start(cfg_dir.string());
-    fprintf(stderr, "Road Rash 64: Recompiled 1.0.2 starting\n");
+    fprintf(stderr, "Road Rash 64: Recompiled 1.0.3 starting\n");
     if (std::filesystem::exists(cfg_dir / "crashtest")) { std::filesystem::remove(cfg_dir / "crashtest"); fprintf(stderr, "crash test\n"); volatile int* p = nullptr; *p = 1; }
 #else
     char* pref = SDL_GetPrefPath("Muyrec", "RR64Recomp");

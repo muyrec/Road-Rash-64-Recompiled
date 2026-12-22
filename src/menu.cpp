@@ -56,10 +56,10 @@ const TButton TBUTTONS[] = {
     { "GAS",   0x2000, -0.22f, 0.70f, 0.13f },
     { "BRAKE", 0x4000, -0.50f, 0.80f, 0.10f },
     { "A",     0x8000, -0.47f, 0.52f, 0.09f },
-    { "C<",    0x0002, -0.70f, 0.60f, 0.065f },
-    { "C>",    0x0001, -0.30f, 0.38f, 0.065f },
-    { "C^",    0x0008, -0.52f, 0.30f, 0.065f },
-    { "Cv",    0x0004, -0.72f, 0.84f, 0.065f },
+    { "C-L",   0x0002, -0.70f, 0.60f, 0.065f },
+    { "C-R",   0x0001, -0.30f, 0.38f, 0.065f },
+    { "C-U",   0x0008, -0.52f, 0.30f, 0.065f },
+    { "C-D",   0x0004, -0.72f, 0.84f, 0.065f },
     { "R",     0x0010, -0.12f, 0.36f, 0.07f },
     { "L",     0x0020,  0.10f, 0.16f, 0.06f },
     { "START", 0x1000, -0.62f, 0.08f, 0.06f },
@@ -327,6 +327,31 @@ void draw_menu_button() {
     for (int i = -1; i <= 1; i++) dl->AddRectFilled({ p.x - r * 0.45f, p.y + i * r * 0.32f - r * 0.07f }, { p.x + r * 0.45f, p.y + i * r * 0.32f + r * 0.07f }, IM_COL32(255, 240, 220, int(230 * a)), 3);
 }
 
+// The menu is driven by touch on phones: ImGui only knows mice, and Android's touch-to-mouse
+// conversion is off (so steering never clicks things), so hand it the first finger as a mouse.
+// Dragging up and down also scrolls, for the longer pages. Called under `ui`.
+SDL_FingerID menu_finger = -1; float menu_last_y = 0;
+void menu_touch(const SDL_Event& e, float x, float y) {
+    ImGuiIO& io = ImGui::GetIO();
+    if (e.type == SDL_FINGERDOWN && menu_finger == -1) {
+        menu_finger = e.tfinger.fingerId; menu_last_y = y;
+        io.AddMouseSourceEvent(ImGuiMouseSource_TouchScreen);
+        io.AddMousePosEvent(x, y);
+        io.AddMouseButtonEvent(0, true);
+    } else if (e.tfinger.fingerId == menu_finger) {
+        io.AddMouseSourceEvent(ImGuiMouseSource_TouchScreen);
+        io.AddMousePosEvent(x, y);
+        if (e.type == SDL_FINGERMOTION) {
+            float dy = y - menu_last_y; menu_last_y = y;
+            float line = ImGui::GetFontSize() > 0 ? ImGui::GetFontSize() * 2.0f : 40.0f;
+            if (dy != 0) io.AddMouseWheelEvent(0, dy / line);
+        } else if (e.type == SDL_FINGERUP) {
+            io.AddMouseButtonEvent(0, false);
+            menu_finger = -1;
+        }
+    }
+}
+
 void hook_init(plume::RenderInterface*, plume::RenderDevice*) {}
 void hook_deinit() {
     std::lock_guard l{ ui };
@@ -411,7 +436,7 @@ bool rr64::menu_handle_event(const void* ev) {
         }
         if (open_flag) fingers.clear();
         update_touch_state();
-        if (open_flag) { if (imgui_ready) ImGui_ImplSDL2_ProcessEvent(&e); return true; }
+        if (open_flag && imgui_ready) menu_touch(e, x, y);
         return true;
     }
     if (!was_open || rr64::rebinding()) return false;
