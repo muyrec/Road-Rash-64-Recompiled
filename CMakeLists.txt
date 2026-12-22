@@ -68,6 +68,7 @@ set(APP_SOURCES
     src/overlays.cpp
     src/input.cpp
     src/pak.cpp
+    src/crash_android.cpp
     src/menu.cpp
     rsp/aspMain.cpp
     RecompiledFuncs/lookup.cpp)

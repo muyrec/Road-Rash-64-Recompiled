@@ -40,6 +40,8 @@ static void apply_settings(RT64::Application* app) {
     u.refreshRateTarget = 60;
     u.displayBuffering = UserConfiguration::DisplayBuffering::Triple;
     u.filtering = UserConfiguration::Filtering::AntiAliasedPixelScaling;
+    // Copying finished frames back into the game's RAM crashes Qualcomm's Vulkan driver (Adreno).
+    app->emulatorConfig.framebuffer.renderToRAM = rr64::framebuffer_effects_on();
 }
 
 class RR64Context : public ultramodern::renderer::RendererContext {
@@ -101,7 +103,7 @@ public:
         app->updateEnhancementConfig();
     }
     void send_dl(const OSTask* task) override {
-        if (rr64_settings_dirty.exchange(false)) { apply_settings(app.get()); app->updateUserConfig(true); app->updateMultisampling(); }
+        if (rr64_settings_dirty.exchange(false)) { apply_settings(app.get()); app->updateUserConfig(true); app->updateEmulatorConfig(); app->updateMultisampling(); }
         if (getenv("RR64_DUMPDL") && std::filesystem::exists("/tmp/dumpdl")) {
             static int n = 0;
             std::filesystem::path out = "/tmp/dl" + std::to_string(n++);

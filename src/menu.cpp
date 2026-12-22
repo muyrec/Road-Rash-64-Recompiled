@@ -108,6 +108,7 @@ void load_settings() {
         cur.volume = j.value("volume", cur.volume);
         cur.rumble = j.value("rumble", cur.rumble);
         cur.fullscreen = j.value("fullscreen", cur.fullscreen);
+        cur.fb_effects = j.value("fb_effects", cur.fb_effects);
         if (j.contains("cheats")) for (size_t i = 0; i < CHEATS.size(); i++) cheat_on[i] = j["cheats"].value(CHEATS[i].name, false);
     } catch (...) {}
 }
@@ -245,7 +246,10 @@ void draw_menu() {
         dirty |= combo("Resolution", &s.resolution, res, 5);
         const char* aa[] = { "Off", "MSAA 2x", "MSAA 4x" };
         dirty |= combo("Anti-aliasing", &s.msaa, aa, 3);
+        const char* fx[] = { "Automatic", "On", "Off" };
+        dirty |= combo("Framebuffer effects", &s.fb_effects, fx, 3);
         ImGui::TextWrapped("60 fps adds in-between frames; the game itself still runs at its normal speed.");
+        ImGui::TextWrapped("Framebuffer effects copy each frame back to the game. Road Rash 64 doesn't need it, and it crashes some phone graphics drivers, so Automatic turns it off on Android.");
     } else if (tab == 2) {
         ImGui::TextWrapped("Pick CHANGE, then press the key or controller button to use. Esc cancels a keyboard change.");
         if (ImGui::BeginTable("##binds", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
@@ -355,11 +359,19 @@ void hook_draw(plume::RenderCommandList* list, plume::RenderFramebuffer* fb) {
 } // namespace
 
 rr64::Settings& rr64::settings() { return cur; }
+bool rr64::framebuffer_effects_on() {
+    if (getenv("RR64_FBFX")) return atoi(getenv("RR64_FBFX")) != 0;
+#ifdef __ANDROID__
+    return cur.fb_effects == 1;
+#else
+    return cur.fb_effects != 2;
+#endif
+}
 void rr64::save_settings() {
     json j;
     j["widescreen"] = cur.widescreen; j["framerate"] = cur.framerate; j["resolution"] = cur.resolution; j["msaa"] = cur.msaa;
     j["touch_controls"] = cur.touch_controls; j["touch_opacity"] = cur.touch_opacity; j["volume"] = cur.volume;
-    j["rumble"] = cur.rumble; j["fullscreen"] = cur.fullscreen;
+    j["rumble"] = cur.rumble; j["fullscreen"] = cur.fullscreen; j["fb_effects"] = cur.fb_effects;
     json c = json::object(); for (size_t i = 0; i < CHEATS.size(); i++) c[CHEATS[i].name] = bool(cheat_on[i]);
     j["cheats"] = c;
     std::ofstream(settings_path()) << j.dump(1);

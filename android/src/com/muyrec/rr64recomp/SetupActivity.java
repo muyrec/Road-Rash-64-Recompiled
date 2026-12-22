@@ -33,8 +33,76 @@ public class SetupActivity extends Activity {
         finish();
     }
 
+    private static String readText(File f, int maxChars) {
+        try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+            byte[] b = new byte[(int)Math.min(f.length(), 512 * 1024)];
+            int n = 0, r; while (n < b.length && (r = in.read(b, n, b.length - n)) > 0) n += r;
+            String s = new String(b, 0, n, java.nio.charset.StandardCharsets.UTF_8);
+            return s.length() > maxChars ? "..." + s.substring(s.length() - maxChars) : s;
+        } catch (Exception e) { return ""; }
+    }
+
+    // After the game stopped unexpectedly: show what happened and offer to share it.
+    private void showCrashReport(final File crash) {
+        final String report = "Road Rash 64: Recompiled 1.0.1 crash report\n"
+            + "Device: " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + " (" + android.os.Build.HARDWARE + "), Android " + android.os.Build.VERSION.RELEASE + "\n\n"
+            + readText(crash, 8000) + "\n--- log ---\n" + readText(new File(getFilesDir(), "log.txt"), 12000);
+        float d = getResources().getDisplayMetrics().density;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(Color.rgb(20, 14, 10));
+        int pad = (int)(20 * d);
+        box.setPadding(pad, pad, pad, pad);
+        TextView title = new TextView(this);
+        title.setText("The game stopped last time");
+        title.setTextColor(Color.rgb(255, 190, 50));
+        title.setTextSize(24);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        box.addView(title);
+        TextView info = new TextView(this);
+        info.setText("Tap SHARE REPORT and send it to whoever is helping you fix it. It has no personal data, only what the game was doing.");
+        info.setTextColor(Color.rgb(240, 228, 210));
+        info.setTextSize(15);
+        info.setPadding(0, (int)(8 * d), 0, (int)(8 * d));
+        box.addView(info);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        Button share = new Button(this);
+        share.setText("SHARE REPORT");
+        share.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Intent i = new Intent(Intent.ACTION_SEND);
+                i.setType("text/plain");
+                i.putExtra(Intent.EXTRA_SUBJECT, "Road Rash 64 Recompiled crash report");
+                i.putExtra(Intent.EXTRA_TEXT, report);
+                startActivity(Intent.createChooser(i, "Share report"));
+            }
+        });
+        row.addView(share);
+        Button play = new Button(this);
+        play.setText("PLAY AGAIN");
+        play.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { crash.delete(); startGame(); }
+        });
+        row.addView(play);
+        box.addView(row);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        TextView text = new TextView(this);
+        text.setText(report);
+        text.setTextColor(Color.rgb(200, 190, 175));
+        text.setTextSize(11);
+        text.setTypeface(Typeface.MONOSPACE);
+        text.setTextIsSelectable(true);
+        scroll.addView(text);
+        box.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+        setContentView(box);
+        share.requestFocus();
+    }
+
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        File crash = new File(getFilesDir(), "crash.txt");
+        if (crash.exists()) { showCrashReport(crash); return; }
         if (haveRom()) { startGame(); return; }
         float d = getResources().getDisplayMetrics().density;
         LinearLayout box = new LinearLayout(this);

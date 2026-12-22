@@ -51,10 +51,16 @@ namespace rr64 {
         float volume = 1.0f;
         bool rumble = true;
         bool fullscreen = false;
+        int fb_effects = 0;          // 0 automatic (off on Android), 1 on, 2 off
     };
     Settings& settings();
     void settings_changed();
     void save_settings();
     std::filesystem::path config_dir();
     uint8_t* rdram();                                      // the game's RAM (set when the renderer starts)
+    bool framebuffer_effects_on();
+#ifdef __ANDROID__
+    void crash_reports_start(const std::string& dir);
+    void crash_reports_clean_exit(const std::string& dir);
+#endif                         // RT64 render-to-RAM, from fb_effects
 }
