@@ -1,0 +1,8 @@
+build/
+build-*/
+RecompiledFuncs/
+rsp/*.cpp
+lib/
+*.z64
+*.n64
+*.v64

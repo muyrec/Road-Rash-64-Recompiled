@@ -1,0 +1,215 @@
+// Road Rash 64: Recompiled - entry point: window, audio, game registration.
+// Copyright (C) 2026 Muyrec. GPL-3.0-or-later, see COPYING.
+#include <cstdio>
+#include <cinttypes>
+#include <fstream>
+#include <vector>
+#include <atomic>
+#include <mutex>
+#define SDL_MAIN_HANDLED
+#include "SDL.h"
+#include "SDL_syswm.h"
+#ifdef None
+#undef None
+#endif
+#ifdef Status
+#undef Status
+#endif
+#ifdef __ANDROID__
+#include <jni.h>
+#endif
+#include "librecomp/game.hpp"
+#include "librecomp/rsp.hpp"
+#include "ultramodern/ultramodern.hpp"
+#include "ultramodern/error_handling.hpp"
+#include "rr64.h"
+#include "recomp.h"
+
+extern "C" void mainproc(uint8_t* rdram, recomp_context* ctx);
+
+// The game's boot code (0x80000400): set the stack, clear .bss, call main. On a real N64 main
+// never returns; here the boot thread does return once the game threads are running, so the
+// original "break" after the call is left out.
+static void rr64_entrypoint(uint8_t* rdram, recomp_context* ctx) {
+    ctx->r29 = (gpr)(int32_t)0x803FFFF0;
+    for (uint32_t a = 0x800A98C0; a < 0x800F8D00; a += 4) MEM_W(0, (gpr)(int32_t)a) = 0;
+    mainproc(rdram, ctx);
+}
+gpr get_entrypoint_address();
+void rr64_register_overlays();
+extern RspUcodeFunc aspMain;
+
+static SDL_Window* window = nullptr;
+static std::filesystem::path cfg_dir, rom_arg;
+static const std::u8string GAME_ID = u8"rr64.n64.us";
+
+std::filesystem::path rr64::config_dir() { return cfg_dir; }
+
+// ---------- audio: the game makes 16-bit stereo; SDL plays float ----------
+static SDL_AudioDeviceID audio_dev = 0;
+static uint32_t in_rate = 22050;
+static SDL_AudioStream* stream = nullptr;
+static std::mutex audio_mutex;
+static constexpr int OUT_RATE = 48000;
+
+static void set_frequency(uint32_t freq) {
+    std::lock_guard l{ audio_mutex };
+    in_rate = freq ? freq : 22050;
+    if (stream) SDL_FreeAudioStream(stream);
+    stream = SDL_NewAudioStream(AUDIO_F32, 2, in_rate, AUDIO_F32, 2, OUT_RATE);
+}
+static void queue_samples(int16_t* data, size_t count) {
+    static std::vector<float> buf;
+    buf.resize(count);
+    float vol = rr64::settings().volume * (0.75f / 32768.0f);
+    // RDRAM is word-swapped, so left and right arrive swapped
+    for (size_t i = 0; i + 1 < count; i += 2) { buf[i] = data[i + 1] * vol; buf[i + 1] = data[i] * vol; }
+    std::lock_guard l{ audio_mutex };
+    if (!stream) return;
+    SDL_AudioStreamPut(stream, buf.data(), int(count * sizeof(float)));
+    int avail = SDL_AudioStreamAvailable(stream);
+    if (avail > 0) {
+        static std::vector<float> out;
+        out.resize(avail / sizeof(float));
+        int got = SDL_AudioStreamGet(stream, out.data(), avail);
+        // keep latency low: drop audio if more than 100 ms is waiting
+        if (SDL_GetQueuedAudioSize(audio_dev) < OUT_RATE * 2 * sizeof(float) / 10 && got > 0) SDL_QueueAudio(audio_dev, out.data(), got);
+    }
+}
+static size_t frames_remaining() {
+    uint64_t bytes = SDL_GetQueuedAudioSize(audio_dev);
+    uint64_t frames = bytes / (2 * sizeof(float)) * in_rate / OUT_RATE;
+    uint32_t vi = in_rate / 60;
+    return frames > vi ? frames - vi : 0;
+}
+
+// ---------- window ----------
+static ultramodern::gfx_callbacks_t::gfx_data_t create_gfx() {
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+#ifdef __ANDROID__
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+#endif
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_HAPTIC | SDL_INIT_EVENTS) != 0) {
+        fprintf(stderr, "SDL: %s\n", SDL_GetError());
+        exit(1);
+    }
+    return nullptr;
+}
+static ultramodern::renderer::WindowHandle create_window(ultramodern::gfx_callbacks_t::gfx_data_t) {
+    uint32_t flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
+#if defined(__ANDROID__)
+    flags |= SDL_WINDOW_VULKAN | SDL_WINDOW_FULLSCREEN;
+    window = SDL_CreateWindow("Road Rash 64", 0, 0, 0, 0, flags);
+#elif defined(_WIN32)
+    window = SDL_CreateWindow("Road Rash 64: Recompiled", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1280, 720, flags);
+#else
+    flags |= SDL_WINDOW_VULKAN;
+    window = SDL_CreateWindow("Road Rash 64: Recompiled", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1280, 720, flags);
+#endif
+    if (!window) { fprintf(stderr, "SDL window: %s\n", SDL_GetError()); exit(1); }
+#ifdef _WIN32
+    SDL_SysWMinfo info; SDL_VERSION(&info.version); SDL_GetWindowWMInfo(window, &info);
+    return ultramodern::renderer::WindowHandle{ info.info.win.window, GetCurrentThreadId() };
+#else
+    return window;
+#endif
+}
+
+static bool started = false;
+static void start_game() {
+    started = true;
+    std::filesystem::path rom = rom_arg;
+    if (rom.empty()) rom = cfg_dir / "rom.z64";
+    if (!rom.empty() && std::filesystem::exists(rom)) {
+        auto r = recomp::select_rom(rom, GAME_ID);
+        if (r == recomp::RomValidationError::IncorrectVersion || r == recomp::RomValidationError::IncorrectRom) {
+            ultramodern::error_handling::message_box("That ROM is not Road Rash 64 (USA). Choose the US version.");
+            return;
+        }
+        fprintf(stderr, "select_rom result %d\n", (int)r);
+    }
+    recomp::check_all_stored_roms();
+    if (!recomp::is_rom_valid(GAME_ID)) {
+        ultramodern::error_handling::message_box("Road Rash 64 (USA) ROM not found. Start the app again and choose your ROM.");
+        ultramodern::quit();
+        return;
+    }
+    recomp::start_game(GAME_ID, "");
+}
+
+static void update_gfx(void*) {
+    if (!started) start_game();
+    SDL_Event e;
+    while (SDL_PollEvent(&e)) {
+        if (e.type == SDL_QUIT) { ultramodern::quit(); return; }
+        if (rr64::menu_handle_event(&e)) continue;
+        rr64::input_handle_event(&e);
+    }
+}
+
+static RspUcodeFunc* get_rsp_microcode(const OSTask* task) {
+    if (task->t.type == M_AUDTASK) return aspMain;
+    fprintf(stderr, "Unknown RSP task %" PRIu32 "\n", task->t.type);
+    return nullptr;
+}
+
+static void message_box(const char* msg) {
+    fprintf(stderr, "%s\n", msg);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Road Rash 64", msg, window);
+}
+
+static void vi_callback() {}
+
+#ifdef __ANDROID__
+extern "C" int SDL_main(int argc, char** argv) {
+#else
+int main(int argc, char** argv) {
+#endif
+    // config folder: next to nothing in the install, so saves survive updates
+#if defined(__ANDROID__)
+    cfg_dir = SDL_AndroidGetInternalStoragePath();
+#else
+    char* pref = SDL_GetPrefPath("Muyrec", "RR64Recomp");
+    cfg_dir = pref ? pref : ".";
+    SDL_free(pref);
+#endif
+    std::filesystem::create_directories(cfg_dir);
+    for (int i = 1; i < argc; i++) if (argv[i][0] != '-') rom_arg = argv[i];
+    if (const char* r = getenv("RR64_ROM")) rom_arg = r;
+
+    SDL_InitSubSystem(SDL_INIT_AUDIO);
+    SDL_AudioSpec want{}; want.freq = OUT_RATE; want.format = AUDIO_F32; want.channels = 2; want.samples = 512;
+    audio_dev = SDL_OpenAudioDevice(nullptr, 0, &want, nullptr, 0);
+    if (audio_dev) SDL_PauseAudioDevice(audio_dev, 0);
+    set_frequency(22050);
+
+    rr64::input_init(cfg_dir);
+    recomp::register_config_path(cfg_dir);
+    recomp::GameEntry game{};
+    game.rom_hash = 0x517F53BCD9D13BF2ULL;
+    game.internal_name = "ROAD RASH 64";
+    game.display_name = "Road Rash 64";
+    game.game_id = GAME_ID;
+    game.save_type = recomp::SaveType::None;
+    game.is_enabled = true;
+    game.entrypoint_address = get_entrypoint_address();
+    game.entrypoint = rr64_entrypoint;
+    recomp::register_game(game);
+    rr64_register_overlays();
+    rr64::menu_install_hooks();
+
+    recomp::Configuration cfg{};
+    cfg.argc = argc; cfg.argv = argv;
+    cfg.project_version = recomp::Version{ 1, 0, 0 };
+    cfg.rsp_callbacks = { .get_rsp_microcode = get_rsp_microcode };
+    cfg.renderer_callbacks = { .create_render_context = rr64::create_render_context };
+    cfg.audio_callbacks = { .queue_samples = queue_samples, .get_frames_remaining = frames_remaining, .set_frequency = set_frequency };
+    cfg.input_callbacks = { .poll_input = rr64::poll_input, .get_input = rr64::get_input, .set_rumble = rr64::set_rumble, .get_connected_device_info = rr64::get_device_info };
+    cfg.gfx_callbacks = { .create_gfx = create_gfx, .create_window = create_window, .update_gfx = update_gfx };
+    cfg.events_callbacks = { .vi_callback = vi_callback };
+    cfg.error_handling_callbacks = { .message_box = message_box };
+    recomp::start(cfg);
+    return 0;
+}

@@ -1,0 +1,53 @@
+// Road Rash 64: Recompiled - shared declarations.
+// Copyright (C) 2026 Muyrec. GPL-3.0-or-later, see COPYING.
+#pragma once
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include "ultramodern/ultramodern.hpp"
+
+namespace rr64 {
+    // render.cpp
+    std::unique_ptr<ultramodern::renderer::RendererContext> create_render_context(uint8_t* rdram, ultramodern::renderer::WindowHandle window, bool developer);
+
+    // input.cpp: controllers, keyboard and touch, mapped to an N64 controller
+    enum class Button { A, B, Z, Start, L, R, CUp, CDown, CLeft, CRight, DUp, DDown, DLeft, DRight, StickUp, StickDown, StickLeft, StickRight, Count };
+    const char* button_name(Button b);
+    void input_init(const std::filesystem::path& config_dir);
+    void input_handle_event(const void* sdl_event);         // SDL_Event*
+    void poll_input();
+    bool get_input(int controller, uint16_t* buttons, float* x, float* y);
+    void set_rumble(int controller, bool on);
+    ultramodern::input::connected_device_info_t get_device_info(int controller);
+    void set_touch_state(uint16_t buttons, float x, float y); // from the touch overlay
+    // key setup
+    struct Binding { int key = -1; int pad_button = -1; int pad_axis = -1; int axis_dir = 0; };
+    Binding get_binding(Button b);
+    void start_rebind(Button b);                            // next key or pad button pressed is used
+    bool rebinding();
+    void reset_bindings();
+    void save_bindings();
+
+    // menu.cpp: pause menu, settings, cheats, touch controls (ImGui drawn through RT64)
+    void menu_install_hooks();
+    bool menu_open();
+    void menu_toggle();
+    bool menu_handle_event(const void* sdl_event);         // true: used by the menu
+    void apply_cheats(uint8_t* rdram);                      // once per frame, from the game thread
+
+    // settings shared between menu and renderer
+    struct Settings {
+        bool widescreen = true;
+        int framerate = 1;          // 0 original, 1 60 fps, 2 match display
+        int resolution = 0;         // 0 window, 1 original 240p, 2 2x, 3 3x
+        int msaa = 0;
+        bool touch_controls = true;
+        float touch_opacity = 0.6f;
+        float volume = 1.0f;
+    };
+    Settings& settings();
+    void settings_changed();
+    void save_settings();
+    std::filesystem::path config_dir();
+}

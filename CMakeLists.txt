@@ -1,0 +1,61 @@
+cmake_minimum_required(VERSION 3.20)
+project(RR64Recomp LANGUAGES C CXX)
+# Road Rash 64: Recompiled. The game's own code is not in this project: it is generated from the
+# player's ROM by tools/generate.sh, into RecompiledFuncs/ and rsp/.
+
+set(CMAKE_C_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+
+set(RT64_STATIC TRUE)
+if (NOT WIN32)
+    set(RT64_SDL_WINDOW_VULKAN TRUE)
+endif()
+add_compile_definitions(HLSL_CPU)
+add_subdirectory(${CMAKE_SOURCE_DIR}/lib/rt64 ${CMAKE_BINARY_DIR}/rt64)
+add_subdirectory(${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime ${CMAKE_BINARY_DIR}/N64ModernRuntime)
+target_include_directories(rt64 PRIVATE ${CMAKE_BINARY_DIR}/rt64/src)
+
+set(RUNTIME_INCLUDES
+    ${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime/ultramodern/include
+    ${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime/librecomp/include
+    ${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime/N64Recomp/include)
+
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
+    if(MSVC)
+        add_compile_options(/arch:AVX)
+    else()
+        add_compile_options(-msse4.1)
+    endif()
+endif()
+
+add_library(RecompiledFuncs STATIC)
+file(GLOB FUNC_SOURCES ${CMAKE_SOURCE_DIR}/RecompiledFuncs/*.c)
+target_sources(RecompiledFuncs PRIVATE ${FUNC_SOURCES} ${CMAKE_SOURCE_DIR}/src/patches.c)
+target_include_directories(RecompiledFuncs PRIVATE ${RUNTIME_INCLUDES} ${CMAKE_SOURCE_DIR}/RecompiledFuncs)
+target_compile_options(RecompiledFuncs PRIVATE -fno-strict-aliasing -Wno-unused-variable -Wno-unused-but-set-variable -Wno-implicit-function-declaration -Wno-all)
+
+add_executable(RR64Recomp
+    src/main.cpp
+    src/render.cpp
+    src/overlays.cpp
+    src/input.cpp
+    src/menu.cpp
+    rsp/aspMain.cpp
+    RecompiledFuncs/lookup.cpp)
+target_include_directories(RR64Recomp PRIVATE ${RUNTIME_INCLUDES} ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/RecompiledFuncs
+    ${CMAKE_SOURCE_DIR}/lib/rt64/src ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/hlslpp/include
+    ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/plume ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/imgui ${CMAKE_BINARY_DIR}/rt64/src)
+target_link_libraries(RR64Recomp PRIVATE RecompiledFuncs librecomp ultramodern rt64)
+
+if (ANDROID)
+    target_link_libraries(RR64Recomp PRIVATE SDL2 android log)
+elseif (WIN32)
+    find_package(SDL2 REQUIRED)
+    target_link_libraries(RR64Recomp PRIVATE SDL2::SDL2 SDL2::SDL2main)
+else()
+    find_package(SDL2 REQUIRED)
+    target_link_libraries(RR64Recomp PRIVATE SDL2::SDL2 pthread)
+endif()
