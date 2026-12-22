@@ -1,0 +1,20 @@
+# Windows (x64) build made on Linux with MinGW-w64 (GCC, posix threads).
+#   cmake -S . -B build-windows -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake \
+#         -DRR64_DIRECTX_HEADERS=/path/to/DirectX-Headers -DRT64_HOST_FILE_TO_C=/path/to/host/file_to_c
+set(CMAKE_SYSTEM_NAME Windows)
+set(CMAKE_SYSTEM_PROCESSOR x86_64)
+set(CMAKE_C_COMPILER x86_64-w64-mingw32-gcc-posix)
+set(CMAKE_CXX_COMPILER x86_64-w64-mingw32-g++-posix)
+set(CMAKE_RC_COMPILER x86_64-w64-mingw32-windres)
+set(CMAKE_FIND_ROOT_PATH /usr/x86_64-w64-mingw32)
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+# current D3D12 headers (MinGW's are too old) and file-name case fixes (Windows.h etc.)
+if(RR64_DIRECTX_HEADERS)
+    set(RR64_WIN_INCLUDES "-I${RR64_DIRECTX_HEADERS}/include/directx -I${RR64_DIRECTX_HEADERS}/include -I${RR64_DIRECTX_HEADERS}/include/dxguids")
+endif()
+set(RR64_WIN_DEFS "-D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -D__REQUIRED_RPCNDR_H_VERSION__=475 -include ${CMAKE_CURRENT_LIST_DIR}/winshim/rr64_mingw_compat.h")
+set(CMAKE_C_FLAGS_INIT "${RR64_WIN_DEFS} ${RR64_WIN_INCLUDES} -I${CMAKE_CURRENT_LIST_DIR}/winshim")
+set(CMAKE_CXX_FLAGS_INIT "${RR64_WIN_DEFS} ${RR64_WIN_INCLUDES} -I${CMAKE_CURRENT_LIST_DIR}/winshim")
+set(CMAKE_EXE_LINKER_FLAGS_INIT "-static-libgcc -static-libstdc++ -Wl,-Bstatic,--whole-archive -lwinpthread -Wl,--no-whole-archive,-Bdynamic")

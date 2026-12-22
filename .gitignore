@@ -6,3 +6,6 @@ lib/
 *.z64
 *.n64
 *.v64
+release.keystore
+out/
+build-host/

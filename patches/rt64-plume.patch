@@ -1,0 +1,75 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 0789c20..a11d185 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -13,7 +13,11 @@ if(APPLE)
+     enable_language(OBJC OBJCXX)
+ endif()
+ 
+-string(COMPARE EQUAL ${CMAKE_SYSTEM_NAME} "Linux" IS_LINUX)
++if(CMAKE_SYSTEM_NAME MATCHES "Linux|Android")
++    set(IS_LINUX TRUE)
++else()
++    set(IS_LINUX FALSE)
++endif()
+ 
+ # Project options
+ include(CMakeDependentOption)
+diff --git a/plume_d3d12.cpp b/plume_d3d12.cpp
+index 2cdcf18..c2b5667 100644
+--- a/plume_d3d12.cpp
++++ b/plume_d3d12.cpp
+@@ -799,11 +799,19 @@ namespace plume {
+             return;
+         }
+         
++#   if defined(__MINGW32__)
++        // MinGW's D3D12 ABI returns these structures through an out parameter.
++        heap->GetCPUDescriptorHandleForHeapStart(&cpuDescriptorHandle);
++        if (shaderVisible) {
++            heap->GetGPUDescriptorHandleForHeapStart(&gpuDescriptorHandle);
++        }
++#   else
+         cpuDescriptorHandle = heap->GetCPUDescriptorHandleForHeapStart();
+ 
+         if (shaderVisible) {
+             gpuDescriptorHandle = heap->GetGPUDescriptorHandleForHeapStart();
+         }
++#   endif
+ 
+         addFreeBlock(0, heapSize);
+     }
+@@ -2928,7 +2936,11 @@ namespace plume {
+         // When using an UMA architecture without explicit support for GPU Upload heaps,
+         // we instead just make a custom heap with the same properties as Upload heaps.
+         if ((desc.heapType == RenderHeapType::GPU_UPLOAD) && gpuUploadHeapFallback) {
++#       if defined(__MINGW32__)
++            device->d3d->GetCustomHeapProperties(&poolDesc.HeapProperties, 0, D3D12_HEAP_TYPE_UPLOAD);
++#       else
+             poolDesc.HeapProperties = device->d3d->GetCustomHeapProperties(0, D3D12_HEAP_TYPE_UPLOAD);
++#       endif
+         }
+         else {
+             poolDesc.HeapProperties.Type = toD3D12(desc.heapType);
+diff --git a/plume_render_interface_types.h b/plume_render_interface_types.h
+index 9dcfedf..1f863f3 100644
+--- a/plume_render_interface_types.h
++++ b/plume_render_interface_types.h
+@@ -17,7 +17,7 @@
+ 
+ #if defined(_WIN64)
+ #include <Windows.h>
+-#elif defined(__ANDROID__)
++#elif defined(__ANDROID__) && !defined(PLUME_SDL_VULKAN_ENABLED)
+ #include "android/native_window.h"
+ #elif defined(__linux__) && !defined(PLUME_SDL_VULKAN_ENABLED)
+ #include "X11/Xlib.h"
+@@ -37,7 +37,7 @@ namespace plume {
+ #if defined(_WIN64)
+     // Native HWND handle to the target window.
+     typedef HWND RenderWindow;
+-#elif defined(__ANDROID__)
++#elif defined(__ANDROID__) && !defined(PLUME_SDL_VULKAN_ENABLED)
+     typedef ANativeWindow* RenderWindow;
+ #elif defined(PLUME_SDL_VULKAN_ENABLED)
+     typedef SDL_Window *RenderWindow;

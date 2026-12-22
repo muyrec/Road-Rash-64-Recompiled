@@ -1,0 +1,10 @@
+[input]
+entrypoint = 0x80000400
+output_func_path = "out/funcs"
+symbols_file_path = "syms.toml"
+rom_file_path = "rom.z64"
+functions_per_output_file = 50
+
+[patches]
+stubs = ["osSyncPrintf", "func_80088FD0", "func_80088FC0", "func_80098238", "func_800097EC", "func_80009808", "func_80009C50", "func_80089C0C", "func_8008A7C0", "func_8008A860", "func_8008A8E0", "func_8008AC00", "func_8008B160", "func_8008FA40", "func_800899BC", "func_8008A210", "func_8008A7B0", "func_8008A840", "func_8008A850", "func_8008A940", "func_8008AAE8", "func_8008B220", "func_8008B2A0", "func_8008B414", "func_8008B8AC", "func_8008B964", "func_8008BA14", "func_8008BAA0", "func_8008BAFC", "func_8008BB58", "func_8008D068", "func_8008D148", "func_8008D470", "func_8008E520", "func_8008E54C", "func_8008E6A0", "func_8008E96C", "func_8008EB1C", "func_8008EB60", "func_8008EBF4", "func_8008EC3C", "func_8008EC88", "func_8008ECE0", "func_8008ECF0", "func_8008EF80", "func_8008F200", "func_8008F210", "func_8008F240", "func_8008F340", "func_8008F660", "func_8008F680", "func_8008F6A0", "func_8008FA50", "func_80090130", "func_80090180", "func_800901A0", "func_80090314", "func_80090470", "func_80090530", "func_800906FC", "func_800907B0", "func_80090900", "func_80090D30", "func_80090EFC", "func_80090F90", "func_800911B0", "func_80091350", "func_80091398", "func_80091400", "func_80091438", "func_8009147C", "func_8009175C", "func_800918C0", "func_80091AA0", "func_80091B64", "func_80091E3C", "func_80091E90", "func_800920C4", "func_8009248C", "func_8009262C", "func_80092F00", "func_8009307C", "func_80093120", "func_800935C0", "func_80093A0C", "func_80093B64", "func_80093E90", "func_80093F70", "func_80094000", "func_800948D0", "func_80094BB0", "func_80094F10", "func_80095050", "func_80095150", "func_80095250", "func_8009575C", "func_8009582C", "func_80095C74", "func_80096020", "func_800961C0", "func_80096350", "func_80096A04", "func_80096AE0", "func_80096B6C", "func_80096B98", "func_800975FC", "func_800976CC", "func_80098270", "func_8009833C", "func_80098E10", "func_80098F84", "func_8009BACC", "func_8009BB80", "func_8009BD20", "func_8009BE98", "func_8009C174"]
+ignored = []

@@ -1,0 +1,40 @@
+diff --git a/ultramodern/include/ultramodern/ultramodern.hpp b/ultramodern/include/ultramodern/ultramodern.hpp
+index 46aea61..9ef5911 100644
+--- a/ultramodern/include/ultramodern/ultramodern.hpp
++++ b/ultramodern/include/ultramodern/ultramodern.hpp
+@@ -144,6 +144,9 @@ struct gfx_callbacks_t {
+ };
+ 
+ bool is_game_started();
++// Pause the game (no VI or AI events are sent) while the screen keeps updating.
++void set_paused(bool paused);
++bool is_paused();
+ void quit();
+ void join_event_threads();
+ void join_thread_cleaner_thread();
+diff --git a/ultramodern/src/events.cpp b/ultramodern/src/events.cpp
+index 17d7a47..b575c13 100644
+--- a/ultramodern/src/events.cpp
++++ b/ultramodern/src/events.cpp
+@@ -184,6 +184,10 @@ extern moodycamel::LightweightSemaphore graphics_shutdown_ready;
+ 
+ void set_dummy_vi(bool odd);
+ 
++static std::atomic<bool> vi_paused{ false };
++void ultramodern::set_paused(bool paused) { vi_paused = paused; }
++bool ultramodern::is_paused() { return vi_paused; }
++
+ void vi_thread_func() {
+     ultramodern::set_native_thread_name("VI Thread");
+     // This thread should be prioritized over every other thread in the application, as it's what allows
+@@ -234,8 +238,8 @@ void vi_thread_func() {
+         // Update VI registers and swap VI modes.
+         events_context.vi.update_vi();
+ 
+-        // If the game has started, handle sending VI and AI events.
+-        if (ultramodern::is_game_started()) {
++        // If the game has started, handle sending VI and AI events (held back while paused by the host).
++        if (ultramodern::is_game_started() && !ultramodern::is_paused()) {
+             remaining_retraces--;
+             
+             std::lock_guard lock{ events_context.message_mutex };

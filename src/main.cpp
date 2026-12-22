@@ -6,7 +6,9 @@
 #include <vector>
 #include <atomic>
 #include <mutex>
+#if !defined(_WIN32)
 #define SDL_MAIN_HANDLED
+#endif
 #include "SDL.h"
 #include "SDL_syswm.h"
 #ifdef None
@@ -17,12 +19,16 @@
 #endif
 #ifdef __ANDROID__
 #include <jni.h>
+#include <android/log.h>
 #endif
 #include "librecomp/game.hpp"
 #include "librecomp/rsp.hpp"
 #include "ultramodern/ultramodern.hpp"
 #include "ultramodern/error_handling.hpp"
 #include "rr64.h"
+#if !defined(__ANDROID__)
+#include <nfd.h>
+#endif
 #include "recomp.h"
 
 extern "C" void mainproc(uint8_t* rdram, recomp_context* ctx);
@@ -125,16 +131,38 @@ static bool started = false;
 static void start_game() {
     started = true;
     std::filesystem::path rom = rom_arg;
-    if (rom.empty()) rom = cfg_dir / "rom.z64";
-    if (!rom.empty() && std::filesystem::exists(rom)) {
+    bool picked = false;
+    if (rom.empty()) rom = cfg_dir / "rom.z64";          // Android: copied here by the setup screen
+    recomp::check_all_stored_roms();
+#if !defined(__ANDROID__)
+    // first start on a PC: ask for the ROM once (the runtime then keeps its own checked copy)
+    if (!recomp::is_rom_valid(GAME_ID) && !std::filesystem::exists(rom)) {
+        NFD_Init();
+        nfdu8filteritem_t filter[1] = { { "N64 ROM", "z64,n64,v64" } };
+        nfdu8char_t* path = nullptr;
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Road Rash 64",
+            "Choose your Road Rash 64 (USA) ROM file. It is checked and copied once, so you only do this the first time.", window);
+        if (NFD_OpenDialogU8(&path, filter, 1, nullptr) == NFD_OKAY) { rom = (const char8_t*)path; picked = true; NFD_FreePathU8(path); }
+        NFD_Quit();
+    }
+#endif
+    if (std::filesystem::exists(rom)) {
         auto r = recomp::select_rom(rom, GAME_ID);
-        if (r == recomp::RomValidationError::IncorrectVersion || r == recomp::RomValidationError::IncorrectRom) {
-            ultramodern::error_handling::message_box("That ROM is not Road Rash 64 (USA). Choose the US version.");
+        if (r != recomp::RomValidationError::Good) {
+            const char* why = r == recomp::RomValidationError::IncorrectVersion ? "That is a different version of Road Rash 64. This needs the USA version."
+                            : r == recomp::RomValidationError::IncorrectRom || r == recomp::RomValidationError::NotARom ? "That file is not Road Rash 64 (USA)."
+                            : "The ROM file could not be read.";
+            std::error_code ec;
+            if (rom == cfg_dir / "rom.z64") std::filesystem::remove(rom, ec);   // ask again next time
+            ultramodern::error_handling::message_box(why);
+            ultramodern::quit();
             return;
         }
-        fprintf(stderr, "select_rom result %d\n", (int)r);
+        std::error_code ec;
+        if (rom == cfg_dir / "rom.z64") std::filesystem::remove(rom, ec);       // the checked copy is kept instead
+        recomp::check_all_stored_roms();
     }
-    recomp::check_all_stored_roms();
+    (void)picked;
     if (!recomp::is_rom_valid(GAME_ID)) {
         ultramodern::error_handling::message_box("Road Rash 64 (USA) ROM not found. Start the app again and choose your ROM.");
         ultramodern::quit();
@@ -162,6 +190,9 @@ static RspUcodeFunc* get_rsp_microcode(const OSTask* task) {
 
 static void message_box(const char* msg) {
     fprintf(stderr, "%s\n", msg);
+#ifdef __ANDROID__
+    __android_log_print(ANDROID_LOG_ERROR, "RR64", "%s", msg);
+#endif
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Road Rash 64", msg, window);
 }
 
@@ -184,6 +215,11 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; i++) if (argv[i][0] != '-') rom_arg = argv[i];
     if (const char* r = getenv("RR64_ROM")) rom_arg = r;
 
+#if defined(__ANDROID__)
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");   // Back opens the menu instead of closing the game
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+#endif
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_XBOX, "1");
     SDL_InitSubSystem(SDL_INIT_AUDIO);
     SDL_AudioSpec want{}; want.freq = OUT_RATE; want.format = AUDIO_F32; want.channels = 2; want.samples = 512;
     audio_dev = SDL_OpenAudioDevice(nullptr, 0, &want, nullptr, 0);

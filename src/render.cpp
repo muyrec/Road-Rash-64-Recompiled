@@ -67,6 +67,8 @@ public:
 
         RT64::ApplicationConfiguration appConfig;
         appConfig.useConfigurationFile = false;
+        appConfig.detectDataPath = false;
+        appConfig.dataPath = rr64::config_dir() / "rt64";   // RT64 otherwise uses $HOME/.rt64 (/data on Android)
         app = std::make_unique<RT64::Application>(core, appConfig);
         apply_settings(app.get());
         app->userConfig.developerMode = developer;
