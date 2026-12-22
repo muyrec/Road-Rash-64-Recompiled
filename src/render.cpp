@@ -22,6 +22,8 @@ static uint8_t* game_rdram = nullptr;
 uint8_t* rr64::rdram() { return game_rdram; }
 
 // The menu's settings, as RT64 options
+namespace RT64 { void SetFramebufferSyncEnabled(bool enabled); }   // lib/rt64 render/rt64_native_target.cpp (patched)
+
 static void apply_settings(RT64::Application* app) {
     const rr64::Settings& s = rr64::settings();
     auto& u = app->userConfig;
@@ -42,6 +44,7 @@ static void apply_settings(RT64::Application* app) {
     u.filtering = UserConfiguration::Filtering::AntiAliasedPixelScaling;
     // Copying finished frames back into the game's RAM crashes Qualcomm's Vulkan driver (Adreno).
     app->emulatorConfig.framebuffer.renderToRAM = rr64::framebuffer_effects_on();
+    RT64::SetFramebufferSyncEnabled(rr64::framebuffer_effects_on());
 }
 
 class RR64Context : public ultramodern::renderer::RendererContext {

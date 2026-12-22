@@ -13,3 +13,6 @@
 
 Road Rash 64 is © 1999 THQ / Pacific Coast Power & Light. None of the game is in this
 repository or in the built apps: you supply your own ROM.
+
+The Adreno shader fix (FbCommon.hlsli), the RGBA Android swap chain and the lost-surface present check
+come from ogdanimal/rt64 (goemon-android branch, MIT): https://github.com/ogdanimal/rt64

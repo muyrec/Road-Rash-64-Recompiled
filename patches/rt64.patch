@@ -111,6 +111,19 @@ index 55b5d67..837744a 100644
  
      target_include_directories(rt64 PRIVATE ${zstd_SOURCE_DIR}/lib)
  endif()
+diff --git a/src/common/rt64_tmem_hasher.h b/src/common/rt64_tmem_hasher.h
+index 8c6af2b..e936b24 100644
+--- a/src/common/rt64_tmem_hasher.h
++++ b/src/common/rt64_tmem_hasher.h
+@@ -23,7 +23,7 @@ static unsigned bitScanForward64(uint64_t val) {
+         __assume(0);
+     }
+ #endif
+-#elif defined(__GNUC__) && (__GNUC__ >= 4) && defined(__LP64__)
++#elif defined(__GNUC__) && (__GNUC__ >= 4) && (defined(__LP64__) || defined(_WIN64))
+     return (unsigned)__builtin_ctzll(val);
+ #elif defined(__ICCARM__)
+     return (unsigned)__builtin_ctzll(val);
 diff --git a/src/gui/rt64_file_dialog.cpp b/src/gui/rt64_file_dialog.cpp
 index cea1ebd..488fe70 100644
 --- a/src/gui/rt64_file_dialog.cpp
@@ -142,6 +155,22 @@ index cea1ebd..488fe70 100644
 \ No newline at end of file
 +};
 +#endif
+diff --git a/src/hle/rt64_application.cpp b/src/hle/rt64_application.cpp
+index 162b00a..3a82018 100644
+--- a/src/hle/rt64_application.cpp
++++ b/src/hle/rt64_application.cpp
+@@ -325,7 +325,11 @@ namespace RT64 {
+         // Create the swap chain with the texture count specified from the configuration.
+         RenderSwapChainDesc swapChainDesc;
+         swapChainDesc.renderWindow = appWindow->windowHandle;
++#if defined(__ANDROID__)
++        swapChainDesc.format = RenderFormat::R8G8B8A8_UNORM;   // Android surfaces offer RGBA, not BGRA
++#else
+         swapChainDesc.format = RenderFormat::B8G8R8A8_UNORM;
++#endif
+         swapChainDesc.textureCount = (userConfig.displayBuffering == UserConfiguration::DisplayBuffering::Triple) ? 3 : 2;
+ 
+         if (device->getCapabilities().presentWait) {
 diff --git a/src/hle/rt64_application_window.cpp b/src/hle/rt64_application_window.cpp
 index 08f83e5..2bfdba4 100755
 --- a/src/hle/rt64_application_window.cpp
@@ -155,6 +184,136 @@ index 08f83e5..2bfdba4 100755
          static_assert(false && "Android unimplemented");
  #   elif defined(__linux__) || defined(__APPLE__)
          if (SDL_VideoInit(nullptr) != 0) {
+diff --git a/src/hle/rt64_present_queue.cpp b/src/hle/rt64_present_queue.cpp
+index 2afdfe2..07fe634 100644
+--- a/src/hle/rt64_present_queue.cpp
++++ b/src/hle/rt64_present_queue.cpp
+@@ -499,7 +499,7 @@ namespace RT64 {
+                     }
+                 }
+ 
+-                skipPresent = skipPresent || ext.swapChain->isEmpty();
++                skipPresent = skipPresent || ext.swapChain->isEmpty() || !swapChainValid;   // e.g. Android surface lost in the background
+ 
+                 Present &present = presents[processCursor];
+                 ext.workloadQueue->waitForWorkloadId(present.workloadId);
+diff --git a/src/render/rt64_native_target.cpp b/src/render/rt64_native_target.cpp
+index 6891b7b..f18ecfc 100644
+--- a/src/render/rt64_native_target.cpp
++++ b/src/render/rt64_native_target.cpp
+@@ -6,6 +6,8 @@
+ 
+ #include "rt64_native_target.h"
+ 
++#include <atomic>
++
+ #include "gbi/rt64_f3d.h"
+ #include "shared/rt64_fb_common.h"
+ 
+@@ -13,6 +15,14 @@
+ #include "rt64_render_worker.h"
+ 
+ namespace RT64 {
++    // Process-wide switch for the two compute passes that move framebuffers between the game's RAM
++    // and the GPU. Some Qualcomm drivers crash in them, so a host can turn them off. Idea from
++    // ogdanimal/rt64 (goemon-android); here the whole bind+dispatch is skipped, and it is also
++    // skipped when the driver failed to build the pipeline (binding a null pipeline crashes).
++    static std::atomic<bool> framebufferSyncEnabled{ true };
++    void SetFramebufferSyncEnabled(bool enabled) { framebufferSyncEnabled = enabled; }
++    bool GetFramebufferSyncEnabled() { return framebufferSyncEnabled; }
++
+     // NativeTarget
+ 
+     NativeTarget::NativeTarget() { }
+@@ -192,12 +202,14 @@ namespace RT64 {
+ 
+         const ShaderRecord &shaderReadRecord = hasCurrentResource ? shaderLibrary->fbReadAnyChanges : shaderLibrary->fbReadAnyFull;
+         worker->commandList->barriers(RenderBarrierStage::COMPUTE, &counterBarrier, 1, beforeBarriers, uint32_t(std::size(beforeBarriers)));
+-        worker->commandList->setPipeline(shaderReadRecord.pipeline.get());
+-        worker->commandList->setComputePipelineLayout(shaderReadRecord.pipelineLayout.get());
+-        worker->commandList->setComputeDescriptorSet(readBuffer.readDescSet->get(), 0);
+-        worker->commandList->setComputeDescriptorSet(emptyFbChange.readChangesSet->get(), 1);
+-        worker->commandList->setComputePushConstants(0, &nativeCB);
+-        worker->commandList->dispatch(dispatchX, dispatchY, 1);
++        if (GetFramebufferSyncEnabled() && shaderReadRecord.pipeline) {
++            worker->commandList->setPipeline(shaderReadRecord.pipeline.get());
++            worker->commandList->setComputePipelineLayout(shaderReadRecord.pipelineLayout.get());
++            worker->commandList->setComputeDescriptorSet(readBuffer.readDescSet->get(), 0);
++            worker->commandList->setComputeDescriptorSet(emptyFbChange.readChangesSet->get(), 1);
++            worker->commandList->setComputePushConstants(0, &nativeCB);
++            worker->commandList->dispatch(dispatchX, dispatchY, 1);
++        }
+         worker->commandList->barriers(RenderBarrierStage::ALL, afterBarriers, uint32_t(std::size(afterBarriers)));
+ 
+         if (hasCurrentResource) {
+@@ -338,12 +350,14 @@ namespace RT64 {
+         const int BlockSize = FB_COMMON_WORKGROUP_SIZE;
+         uint32_t dispatchX = (nativeCB.resolution.x + BlockSize - 1) / BlockSize;
+         uint32_t dispatchY = (nativeCB.resolution.y + BlockSize - 1) / BlockSize;
+-        worker->commandList->setPipeline(writeShader->pipeline.get());
+-        worker->commandList->setComputePipelineLayout(writeShader->pipelineLayout.get());
+-        worker->commandList->setComputePushConstants(0, &nativeCB);
+-        worker->commandList->setComputeDescriptorSet(writeBuffer.writeDescSet->get(), 0);
+-        worker->commandList->setComputeDescriptorSet(srcTarget->fbWriteDescSet->get(), 1);
+-        worker->commandList->dispatch(dispatchX, dispatchY, 1);
++        if (GetFramebufferSyncEnabled() && writeShader->pipeline) {
++            worker->commandList->setPipeline(writeShader->pipeline.get());
++            worker->commandList->setComputePipelineLayout(writeShader->pipelineLayout.get());
++            worker->commandList->setComputePushConstants(0, &nativeCB);
++            worker->commandList->setComputeDescriptorSet(writeBuffer.writeDescSet->get(), 0);
++            worker->commandList->setComputeDescriptorSet(srcTarget->fbWriteDescSet->get(), 1);
++            worker->commandList->dispatch(dispatchX, dispatchY, 1);
++        }
+ 
+         RenderBufferBarrier copyBarriers[] = {
+             RenderBufferBarrier(readBuffer->nativeBuffer.get(), RenderBufferAccess::READ),
+diff --git a/src/render/rt64_native_target.h b/src/render/rt64_native_target.h
+index eb944a4..f740e97 100644
+--- a/src/render/rt64_native_target.h
++++ b/src/render/rt64_native_target.h
+@@ -13,6 +13,9 @@
+ #include "rt64_shader_library.h"
+ 
+ namespace RT64 {
++    void SetFramebufferSyncEnabled(bool enabled);
++    bool GetFramebufferSyncEnabled();
++
+     struct RenderWorker;
+     struct RenderTarget;
+ 
+diff --git a/src/render/rt64_shader_library.cpp b/src/render/rt64_shader_library.cpp
+index d1c5273..2d53aed 100644
+--- a/src/render/rt64_shader_library.cpp
++++ b/src/render/rt64_shader_library.cpp
+@@ -599,7 +599,11 @@ namespace RT64 {
+             RenderGraphicsPipelineDesc pipelineDesc;
+             pipelineDesc.vertexShader = fullScreenVertexShader.get();
+             pipelineDesc.pixelShader = regularShader.get();
++#       if defined(__ANDROID__)
++            pipelineDesc.renderTargetFormat[0] = RenderFormat::R8G8B8A8_UNORM; // must match the swap chain (see Application)
++#       else
+             pipelineDesc.renderTargetFormat[0] = RenderFormat::B8G8R8A8_UNORM; // TODO: Use whatever format the swap chain was created with.
++#       endif
+             pipelineDesc.renderTargetBlend[0] = RenderBlendDesc::Copy();
+             pipelineDesc.renderTargetCount = 1;
+             pipelineDesc.pipelineLayout = videoInterfaceNearest.pipelineLayout.get();
+diff --git a/src/shaders/FbCommon.hlsli b/src/shaders/FbCommon.hlsli
+index 9e3b6d3..5355232 100644
+--- a/src/shaders/FbCommon.hlsli
++++ b/src/shaders/FbCommon.hlsli
+@@ -7,7 +7,11 @@
+ #include "shared/rt64_formats.h"
+ 
+ uint EndianSwapUINT16(uint i) {
+-    return ((i << 8) & 0xFF00) | ((i >> 8) & 0xFF);
++    // Qualcomm's Vulkan shader compiler fails to build compute shaders with the pattern
++    // ((i << 8) & 0xFF00) | ((i >> 8) & 0xFF) (VK_ERROR_UNKNOWN from vkCreateComputePipelines).
++    // Masking once after the OR is equivalent and compiles. Fix from ogdanimal/rt64 (goemon-android).
++    i &= 0xFFFFu;
++    return (i << 8 | i >> 8) & 0xFFFFu;
+ }
+ 
+ // This endian swapping function generates a DXC-LLVM code generation bug when optimizations are enabled. All files that include this 
 diff --git a/src/shaders/RasterVS.hlsl b/src/shaders/RasterVS.hlsl
 index 74b1fa0..a86a692 100644
 --- a/src/shaders/RasterVS.hlsl
