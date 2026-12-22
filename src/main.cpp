@@ -215,7 +215,7 @@ int main(int argc, char** argv) {
 #if defined(__ANDROID__)
     cfg_dir = SDL_AndroidGetInternalStoragePath();
     rr64::crash_reports_start(cfg_dir.string());
-    fprintf(stderr, "Road Rash 64: Recompiled 1.0.3 starting\n");
+    fprintf(stderr, "Road Rash 64: Recompiled 1.0.4 starting\n");
     if (std::filesystem::exists(cfg_dir / "crashtest")) { std::filesystem::remove(cfg_dir / "crashtest"); fprintf(stderr, "crash test\n"); volatile int* p = nullptr; *p = 1; }
 #else
     char* pref = SDL_GetPrefPath("Muyrec", "RR64Recomp");

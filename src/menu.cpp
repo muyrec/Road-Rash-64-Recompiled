@@ -28,6 +28,8 @@ std::mutex ui;                     // ImGui state and the touch fingers
 SDL_Window* window = nullptr;
 std::atomic<bool> open_flag{ false }, want_fullscreen{ false }, fullscreen_dirty{ false }, quit_req{ false };
 bool imgui_ready = false;
+// The game is paused exactly while the menu is open: always change both together.
+void set_menu_open(bool open) { open_flag = open; ultramodern::set_paused(open); }
 VkDescriptorPool unused_pool = VK_NULL_HANDLE;
 ImFont* big = nullptr;
 int tab = 0;
@@ -209,7 +211,7 @@ void draw_menu() {
     ImGui::TextColored({ 1.0f, 0.75f, 0.2f, 1 }, "ROAD RASH 64");
     ImGui::PopFont();
     ImGui::SameLine(); ImGui::SetCursorPosX(ImGui::GetWindowWidth() - 260 * scale);
-    if (ImGui::Button("RESUME", { 230 * scale, 0 })) open_flag = false;
+    if (ImGui::Button("RESUME", { 230 * scale, 0 })) set_menu_open(false);
 
     const char* tabs[] = { "GAME", "GRAPHICS", "CONTROLS", "TOUCH", "CHEATS" };
     for (int i = 0; i < 5; i++) {
@@ -224,7 +226,7 @@ void draw_menu() {
     rr64::Settings s = cur; bool dirty = false;
     if (tab == 0) {
         ImGui::TextWrapped("Paused. Your game continues where you left it when you resume.");
-        if (ImGui::Button("RESUME GAME", { -1, 0 })) open_flag = false;
+        if (ImGui::Button("RESUME GAME", { -1, 0 })) set_menu_open(false);
 #ifndef __ANDROID__
         if (ImGui::Button(cur.fullscreen ? "WINDOWED" : "FULL SCREEN", { -1, 0 })) { s.fullscreen = !cur.fullscreen; dirty = true; fullscreen_dirty = true; }
 #endif
@@ -408,7 +410,7 @@ void rr64::menu_install_hooks() {
 }
 void rr64::menu_set_window(SDL_Window* w) { window = w; }
 bool rr64::menu_open() { return open_flag; }
-void rr64::menu_toggle() { open_flag = !open_flag; ultramodern::set_paused(open_flag); }
+void rr64::menu_toggle() { set_menu_open(!open_flag); }
 
 bool rr64::menu_handle_event(const void* ev) {
     const SDL_Event& e = *static_cast<const SDL_Event*>(ev);
@@ -427,7 +429,7 @@ bool rr64::menu_handle_event(const void* ev) {
         float x = e.tfinger.x * W(), y = e.tfinger.y * H();
         if (e.type == SDL_FINGERDOWN) {
             ImVec2 m = menu_btn(); float r = MENU_R * H() * 1.3f;
-            if (!open_flag && (x - m.x) * (x - m.x) + (y - m.y) * (y - m.y) < r * r) { open_flag = true; ultramodern::set_paused(true); return true; }
+            if (!open_flag && (x - m.x) * (x - m.x) + (y - m.y) * (y - m.y) < r * r) { set_menu_open(true); return true; }
             if (!open_flag) fingers.push_back({ e.tfinger.fingerId, x, y, x < W() * 0.4f && y > H() * 0.3f, x, y });
         } else if (e.type == SDL_FINGERMOTION) {
             for (auto& f : fingers) if (f.id == e.tfinger.fingerId) { f.x = x; f.y = y; }
