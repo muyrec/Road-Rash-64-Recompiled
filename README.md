@@ -46,6 +46,20 @@ into the app's data folder; after that the original file isn't needed.
 - Big Game saves: a built-in Controller Pak, stored in the app's folder
 - Rumble on controllers that have it
 
+### Why the game's "Game Resolution" option is stuck on Normal
+
+The game's own Options menu has a **Game Resolution** setting (Normal, Wide, Letterbox, High Res).
+The app keeps it on **Normal** on purpose, so the other choices can't be selected:
+
+- **Wide** was made for widescreen TVs of the 1990s. With the renderer it crashes or goes black, and
+  the sky only covers the middle of the screen.
+- **Letterbox** only adds black bars at the top and bottom, making the picture smaller.
+- **High Res** makes the N64 draw at 640x480. The app already draws the game sharper than that, so it
+  only adds work.
+
+For a wide picture, turn on **Widescreen** in the app's own pause menu (Graphics). It gives a true
+16:9 view that fills the screen, sky included.
+
 ## Using it
 
 - **Windows:** unzip and run `RR64Recompiled.exe`. The first time, pick your ROM.
