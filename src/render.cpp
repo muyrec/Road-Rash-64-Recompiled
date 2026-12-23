@@ -1,3 +1,5 @@
+#include <thread>
+#include <chrono>
 #include <fstream>
 #include <filesystem>
 // Road Rash 64: Recompiled - RT64 renderer hookup.
@@ -50,6 +52,7 @@ static void apply_settings(RT64::Application* app) {
 class RR64Context : public ultramodern::renderer::RendererContext {
 public:
     std::unique_ptr<RT64::Application> app;
+    rr64::Settings applied;   // what RT64 was last set up with
 
     RR64Context(uint8_t* rdram, ultramodern::renderer::WindowHandle window, bool developer) {
         RT64::Application::Core core{};
@@ -76,6 +79,7 @@ public:
         appConfig.dataPath = rr64::config_dir() / "rt64";   // RT64 otherwise uses $HOME/.rt64 (/data on Android)
         app = std::make_unique<RT64::Application>(core, appConfig);
         apply_settings(app.get());
+        applied = rr64::settings();
         app->userConfig.developerMode = developer;
         app->userConfig.graphicsAPI = UserConfiguration::GraphicsAPI::Vulkan;
         app->enhancementConfig.f3dex.forceBranch = false;
@@ -106,7 +110,20 @@ public:
         app->updateEnhancementConfig();
     }
     void send_dl(const OSTask* task) override {
-        if (rr64_settings_dirty.exchange(false)) { apply_settings(app.get()); app->updateUserConfig(true); app->updateEmulatorConfig(); app->updateMultisampling(); }
+        if (rr64_settings_dirty.exchange(false)) {
+            // Only redo the expensive parts when their own setting changed: dropping framebuffers
+            // and rebuilding for MSAA both stall a frame or more (the lag when changing frame rate).
+            rr64::Settings& prev = applied;
+            const rr64::Settings& now = rr64::settings();
+            bool fbs = now.resolution != prev.resolution || now.msaa != prev.msaa || now.widescreen != prev.widescreen;
+            bool msaa = now.msaa != prev.msaa;
+            bool emu = now.fb_effects != prev.fb_effects;
+            apply_settings(app.get());
+            app->updateUserConfig(fbs);
+            if (emu) app->updateEmulatorConfig();
+            if (msaa) app->updateMultisampling();
+            prev = now;
+        }
         if (getenv("RR64_DUMPDL") && std::filesystem::exists("/tmp/dumpdl")) {
             static int n = 0;
             std::filesystem::path out = "/tmp/dl" + std::to_string(n++);
@@ -116,6 +133,16 @@ public:
             f.write((const char*)app->core.RDRAM, 8 * 1024 * 1024);
             if (n >= 3) std::filesystem::remove("/tmp/dumpdl");
         }
+        if (getenv("RR64_STATS")) {
+            static int frames = 0; static auto t0 = std::chrono::steady_clock::now();
+            frames++; auto t = std::chrono::steady_clock::now();
+            { static auto last = t; uint8_t* r = app->core.RDRAM; float dt; uint32_t w = *(uint32_t*)(r + 0x9CBA8); memcpy(&dt, &w, 4);
+              uint16_t flag = *(uint16_t*)(r + ((0xA2190) ^ 2));
+              static int n = 0; if (++n % 30 == 0) { auto f = [&](uint32_t a) { float v; uint32_t w2 = *(uint32_t*)(r + a); memcpy(&v, &w2, 4); return v; };
+                fprintf(stderr, "game dt %.4f real %.4f flag %u parts %.1f %.1f %.1f sum %.1f state %.4f cnt %u\n", dt, std::chrono::duration<double>(t - last).count(), flag, f(0xA2198), f(0xA219C), f(0xA21A0), f(0xA21A4), f(0x9CD78), *(uint32_t*)(r + 0xA249C)); } last = t; }
+            if (t - t0 >= std::chrono::seconds(2)) { fprintf(stderr, "game frames/s %.1f\n", frames / std::chrono::duration<double>(t - t0).count()); frames = 0; t0 = t; }
+        }
+        if (const char* t = getenv("RR64_THROTTLE_MS")) std::this_thread::sleep_for(std::chrono::milliseconds(atoi(t)));
         app->state->rsp->reset();
         app->interpreter->loadUCodeGBI(task->t.ucode & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF, true);
         app->processDisplayLists(app->core.RDRAM, task->t.data_ptr & 0x3FFFFFF, 0, true);

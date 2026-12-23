@@ -1,3 +1,18 @@
+diff --git a/librecomp/src/ultra_translation.cpp b/librecomp/src/ultra_translation.cpp
+index e0d367e..6989a3f 100644
+--- a/librecomp/src/ultra_translation.cpp
++++ b/librecomp/src/ultra_translation.cpp
+@@ -70,7 +70,9 @@ extern "C" void osViSetEvent_recomp(uint8_t * rdram, recomp_context * ctx) {
+ }
+ 
+ extern "C" void osGetCount_recomp(uint8_t * rdram, recomp_context * ctx) {
+-    ctx->r2 = osGetCount();
++    // The CPU reads the 32-bit counter with mfc0, which sign-extends it into the 64-bit register.
++    // Zero-extending it breaks games that compare it with a value loaded by lw (sign-extended).
++    ctx->r2 = (gpr)(int32_t)osGetCount();
+ }
+ 
+ extern "C" void osSetCount_recomp(uint8_t * rdram, recomp_context * ctx) {
 diff --git a/ultramodern/include/ultramodern/ultramodern.hpp b/ultramodern/include/ultramodern/ultramodern.hpp
 index 46aea61..9ef5911 100644
 --- a/ultramodern/include/ultramodern/ultramodern.hpp
@@ -12,6 +27,19 @@ index 46aea61..9ef5911 100644
  void quit();
  void join_event_threads();
  void join_thread_cleaner_thread();
+diff --git a/ultramodern/src/error_handling.cpp b/ultramodern/src/error_handling.cpp
+index 8ca779e..e6537d7 100644
+--- a/ultramodern/src/error_handling.cpp
++++ b/ultramodern/src/error_handling.cpp
+@@ -21,7 +21,7 @@ void ultramodern::error_handling::message_box(const char* msg) {
+ void ultramodern::error_handling::quick_exit(const char* filename, int line, const char *func, int exit_status) {
+     fprintf(stderr, "Exiting with exit status '%i'. Function %s, at file %s:%i\n", exit_status, func, filename, line);
+ 
+-#ifdef __APPLE__
++#if defined(__APPLE__) || defined(__MINGW32__)
+     std::_Exit(exit_status);
+ #else
+     std::quick_exit(exit_status);
 diff --git a/ultramodern/src/events.cpp b/ultramodern/src/events.cpp
 index 17d7a47..b575c13 100644
 --- a/ultramodern/src/events.cpp
@@ -38,3 +66,30 @@ index 17d7a47..b575c13 100644
              remaining_retraces--;
              
              std::lock_guard lock{ events_context.message_mutex };
+diff --git a/ultramodern/src/timer.cpp b/ultramodern/src/timer.cpp
+index ee26c45..efa93ba 100644
+--- a/ultramodern/src/timer.cpp
++++ b/ultramodern/src/timer.cpp
+@@ -1,3 +1,4 @@
++#include <atomic>
+ #include <thread>
+ #include <variant>
+ #include <set>
+@@ -158,7 +159,16 @@ std::chrono::high_resolution_clock::duration ultramodern::time_since_start() {
+ }
+ 
+ extern "C" u32 osGetCount() {
+-    uint64_t total_count = time_now();
++    // Nanosecond resolution, and strictly increasing like the real counter: games subtract two
++    // reads and treat "not larger" as a wrap-around (Road Rash 64's frame timer gets 2^32).
++    static std::atomic<uint64_t> last_count{ 0 };
++    uint64_t ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::high_resolution_clock::now() - start_time).count();
++    uint64_t total_count = (ns / 1000) * counter_per_ms / 1000 + (ns % 1000) * counter_per_ms / 1000000;
++    uint64_t prev = last_count.load();
++    while (true) {
++        uint64_t next = total_count > prev ? total_count : prev + 1;
++        if (last_count.compare_exchange_weak(prev, next)) { total_count = next; break; }
++    }
+ 
+     // Allow for overflows, which is how osGetCount behaves
+     return (uint32_t)total_count;
