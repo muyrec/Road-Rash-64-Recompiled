@@ -9,6 +9,7 @@
 struct SDL_Window;
 
 namespace rr64 {
+    std::string live_inputs();   // input.cpp: what the bindings read right now (Controls page)
     void watch_app_lifecycle();   // menu.cpp: Android background/foreground for the renderer
     bool recompile_game(std::string& error);   // live.cpp: builds the game code from the ROM
     // render.cpp

@@ -72,6 +72,13 @@ set(APP_SOURCES
 # Development only: compare the built-in audio player against the microcode recompiled from your ROM
 # (needs rsp/aspMain.cpp from tools/generate.sh). Never on for builds you share.
 option(RR64_AUDIO_COMPARE "Build the audio comparison aid" OFF)
+# Development only: link the build-time C version of the game code instead of recompiling it on the
+# device (needs RecompiledFuncs/ from tools/generate.sh), to compare speed and behaviour.
+option(RR64_BUILDTIME_CODE "Use the build-time game code (development only)" OFF)
+if (RR64_BUILDTIME_CODE)
+    list(REMOVE_ITEM APP_SOURCES src/live.cpp)
+    list(APPEND APP_SOURCES src/dev_buildtime.cpp)
+endif()
 if (RR64_AUDIO_COMPARE)
     list(APPEND APP_SOURCES rsp/aspMain.cpp)
 endif()
@@ -104,6 +111,15 @@ if(RT64_SDL_WINDOW_VULKAN AND NOT WIN32)
     target_compile_definitions(RR64Recomp PRIVATE PLUME_SDL_VULKAN_ENABLED RT64_SDL_WINDOW_VULKAN)
 endif()
 target_link_libraries(RR64Recomp PRIVATE librecomp ultramodern rt64 N64Recomp LiveRecomp)
+if (RR64_BUILDTIME_CODE)
+    add_library(RecompiledFuncs STATIC)
+    file(GLOB FUNC_SOURCES ${CMAKE_SOURCE_DIR}/RecompiledFuncs/funcs_*.c)
+    target_sources(RecompiledFuncs PRIVATE ${FUNC_SOURCES})
+    target_include_directories(RecompiledFuncs PRIVATE ${RUNTIME_INCLUDES} ${CMAKE_SOURCE_DIR}/RecompiledFuncs)
+    target_compile_options(RecompiledFuncs PRIVATE -fno-strict-aliasing -Wno-unused-variable -Wno-unused-but-set-variable -Wno-implicit-function-declaration -Wno-all)
+    target_include_directories(RR64Recomp PRIVATE ${CMAKE_SOURCE_DIR}/RecompiledFuncs)
+    target_link_libraries(RR64Recomp PRIVATE RecompiledFuncs)
+endif()
 
 if (ANDROID)
     target_link_libraries(RR64Recomp PRIVATE SDL2::SDL2 android log)

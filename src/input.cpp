@@ -5,6 +5,9 @@
 #include <fstream>
 #include <mutex>
 #include <vector>
+#include <string>
+#include <algorithm>
+#include <cstdio>
 #include <cmath>
 #include "SDL.h"
 #include "json/json.hpp"
@@ -97,6 +100,35 @@ void rr64::input_handle_event(const void* ev) {
 
 void rr64::set_touch_state(uint16_t buttons, float x, float y) { touch_buttons = buttons; touch_x = x; touch_y = y; }
 
+// For the Controls page: what each binding reads right now, so a controller's odd inputs can be seen.
+std::string rr64::live_inputs() {
+    std::lock_guard l{ mtx };
+    const uint8_t* keys = SDL_GetKeyboardState(nullptr);
+    std::string out;
+    for (size_t i = 0; i < binds.size(); i++) {
+        const auto& b = binds[i]; float v = 0;
+        if (b.key >= 0 && keys[b.key]) v = 1;
+        for (auto* p : pads) {
+            if (b.pad_button >= 0 && SDL_GameControllerGetButton(p, SDL_GameControllerButton(b.pad_button))) v = 1;
+            if (b.pad_axis >= 0) v = std::max(v, SDL_GameControllerGetAxis(p, SDL_GameControllerAxis(b.pad_axis)) / 32767.0f * b.axis_dir);
+        }
+        if (v >= 0.05f) { char t[48]; snprintf(t, sizeof t, "%s%s %d%%", out.empty() ? "" : ", ", NAMES[i], int(std::lround(std::min(v, 1.0f) * 100))); out += t; }
+    }
+    // Raw controller axes too, in case one moves that isn't bound
+    for (auto* p : pads) for (int a = 0; a < SDL_CONTROLLER_AXIS_MAX; a++) {
+        int raw = SDL_GameControllerGetAxis(p, SDL_GameControllerAxis(a));
+        if (std::abs(raw) > 3000) { char t[64]; snprintf(t, sizeof t, "%s[%s %d%%]", out.empty() ? "" : ", ", SDL_GameControllerGetStringForAxis(SDL_GameControllerAxis(a)), raw * 100 / 32767); out += t; }
+    }
+    for (auto* p : pads) {
+        SDL_Joystick* j = SDL_GameControllerGetJoystick(p);
+        for (int a = 0; a < SDL_JoystickNumAxes(j); a++) {
+            int raw = SDL_JoystickGetAxis(j, a);
+            if (std::abs(raw) > 3000) { char t[48]; snprintf(t, sizeof t, "%s{axis %d: %d%%}", out.empty() ? "" : ", ", a, raw * 100 / 32767); out += t; }
+        }
+    }
+    return out.empty() ? "nothing" : out;
+}
+
 void rr64::poll_input() {
     std::lock_guard l{ mtx };
     if (pads.empty() && SDL_NumJoysticks() > 0) open_pads();
@@ -114,10 +146,21 @@ void rr64::poll_input() {
             }
         }
         Button btn = Button(i);
+        // Some controllers on Android report a held trigger as rapidly alternating between released and
+        // fully pressed. A button press that comes from an axis (a trigger) is kept for a short moment
+        // after it was last seen, which bridges those gaps; a real release is felt 0.15 s later.
+        if (btn < Button::StickUp && b.pad_axis >= 0 && !pads.empty()) {
+            static std::array<uint32_t, size_t(Button::Count)> last_seen{};
+            uint32_t now = SDL_GetTicks();
+            if (v > 0.5f) last_seen[i] = now;
+            else if (last_seen[i] && now - last_seen[i] < 150) v = 1.0f;
+        }
         if (btn >= Button::StickUp) {
             if (v < 0.15f) v = 0; // dead zone
             if (btn == Button::StickUp) sy += v; else if (btn == Button::StickDown) sy -= v; else if (btn == Button::StickLeft) sx -= v; else sx += v;
-        } else if (v > 0.5f) {
+        } else if (static std::array<bool, size_t(Button::Count)> held{}; (held[i] = held[i] ? v > 0.3f : v > 0.5f)) {
+            // analog inputs (triggers) press at 50% and let go below 30%, so a trigger held near the
+            // middle doesn't flicker on and off
             buttons |= BITS[i];
             // Road Rash 64 ignores the D-pad, so it also moves the stick (menus, steering)
             if (btn == Button::DUp) sy += 1; else if (btn == Button::DDown) sy -= 1;

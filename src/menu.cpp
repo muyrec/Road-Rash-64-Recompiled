@@ -257,6 +257,7 @@ void draw_menu() {
         ImGui::TextWrapped("Framebuffer effects copy each frame back to the game. Road Rash 64 doesn't need it, and it crashes some phone graphics drivers, so Automatic turns it off on Android.");
     } else if (tab == 2) {
         ImGui::TextWrapped("Pick CHANGE, then press the key or controller button to use. Esc cancels a keyboard change.");
+        ImGui::TextWrapped("Pressed now: %s", rr64::live_inputs().c_str());
         if (ImGui::BeginTable("##binds", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
             ImGui::TableSetupColumn("N64", 0, 1.1f); ImGui::TableSetupColumn("Keyboard", 0, 1.1f);
             ImGui::TableSetupColumn("Controller", 0, 1.0f); ImGui::TableSetupColumn("", 0, 0.8f);
