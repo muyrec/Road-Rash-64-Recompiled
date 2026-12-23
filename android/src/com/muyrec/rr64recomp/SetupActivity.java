@@ -44,7 +44,9 @@ public class SetupActivity extends Activity {
 
     // After the game stopped unexpectedly: show what happened and offer to share it.
     private void showCrashReport(final File crash) {
-        final String report = "Road Rash 64: Recompiled 1.0.5 crash report\n"
+        String version = "?";
+        try { version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) {}
+        final String report = "Road Rash 64: Recompiled " + version + " crash report\n"
             + "Device: " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + " (" + android.os.Build.HARDWARE + "), Android " + android.os.Build.VERSION.RELEASE + "\n\n"
             + readText(crash, 8000) + "\n--- log ---\n" + readText(new File(getFilesDir(), "log.txt"), 12000);
         float d = getResources().getDisplayMetrics().density;

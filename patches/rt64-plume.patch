@@ -74,7 +74,7 @@ index 9dcfedf..1f863f3 100644
  #elif defined(PLUME_SDL_VULKAN_ENABLED)
      typedef SDL_Window *RenderWindow;
 diff --git a/plume_vulkan.cpp b/plume_vulkan.cpp
-index f1dd503..b579364 100644
+index f1dd503..6877a77 100644
 --- a/plume_vulkan.cpp
 +++ b/plume_vulkan.cpp
 @@ -1,3 +1,4 @@
@@ -82,7 +82,25 @@ index f1dd503..b579364 100644
  //
  // plume
  //
-@@ -2309,7 +2310,36 @@ namespace plume {
+@@ -2254,6 +2255,10 @@ namespace plume {
+     }
+ 
+     bool VulkanSwapChain::present(uint32_t textureIndex, RenderCommandSemaphore **waitSemaphores, uint32_t waitSemaphoreCount) {
++        if (vk == VK_NULL_HANDLE) {
++            return false;
++        }
++
+         thread_local std::vector<VkSemaphore> waitSemaphoresVector;
+         waitSemaphoresVector.clear();
+         for (uint32_t i = 0; i < waitSemaphoreCount; i++) {
+@@ -2303,13 +2308,47 @@ namespace plume {
+     void VulkanSwapChain::wait() {
+         assert(desc.enablePresentWait && "Present wait should've been explicitly enabled during swap chain creation before using the wait function.");
+ 
+-        if (currentPresentId >= desc.maxFrameLatency) {
++        if ((vk != VK_NULL_HANDLE) && (currentPresentId >= desc.maxFrameLatency)) {
+             constexpr uint64_t waitTimeout = 100000000;
+             vkWaitForPresentKHR(commandQueue->device->vk, vk, currentPresentId - (desc.maxFrameLatency - 1), waitTimeout);
          }
      }
  
@@ -98,7 +116,12 @@ index f1dd503..b579364 100644
 +#if defined(__ANDROID__) && defined(PLUME_SDL_VULKAN_ENABLED)
 +        if (AndroidSurfaceLost) {
 +            if (surface != VK_NULL_HANDLE) {
-+                vkDeviceWaitIdle(commandQueue->device->vk);
++                {
++                    // Let presents on this queue finish before the swap chain goes away.
++                    std::lock_guard<std::mutex> queueLock(*commandQueue->queue->mutex);
++                    vkQueueWaitIdle(commandQueue->queue->vk);
++                }
++
 +                releaseImageViews();
 +                releaseSwapChain();
 +                vkDestroySurfaceKHR(commandQueue->device->renderInterface->instance, surface, nullptr);
@@ -119,7 +142,29 @@ index f1dd503..b579364 100644
          getWindowSize(width, height);
  
          // Don't recreate the swap chain at all if the window doesn't have a valid size.
-@@ -2886,6 +2916,10 @@ namespace plume {
+@@ -2447,6 +2486,10 @@ namespace plume {
+     }
+ 
+     uint32_t VulkanSwapChain::getRefreshRate() const {
++        if (vk == VK_NULL_HANDLE) {
++            return 0;   // no swap chain (e.g. the Android app is in the background)
++        }
++
+         VkRefreshCycleDurationGOOGLE refreshCycle = {};
+         VkResult res = vkGetRefreshCycleDurationGOOGLE(commandQueue->device->vk, vk, &refreshCycle);
+         if (res != VK_SUCCESS) {
+@@ -2485,6 +2528,10 @@ namespace plume {
+     bool VulkanSwapChain::acquireTexture(RenderCommandSemaphore *signalSemaphore, uint32_t *textureIndex) {
+         assert(signalSemaphore != nullptr);
+ 
++        if (vk == VK_NULL_HANDLE) {
++            return false;
++        }
++
+         VulkanCommandSemaphore *interfaceSemaphore = static_cast<VulkanCommandSemaphore *>(signalSemaphore);
+         VkResult res = vkAcquireNextImageKHR(commandQueue->device->vk, vk, UINT64_MAX, interfaceSemaphore->vk, VK_NULL_HANDLE, textureIndex);
+         if ((res != VK_SUCCESS) && (res != VK_SUBOPTIMAL_KHR)) {
+@@ -2886,6 +2933,10 @@ namespace plume {
      }
  
      void VulkanCommandList::dispatch(uint32_t threadGroupCountX, uint32_t threadGroupCountY, uint32_t threadGroupCountZ) {
@@ -130,7 +175,7 @@ index f1dd503..b579364 100644
          assert(activeComputePipelineLayout != nullptr);
  
          vkCmdDispatch(vk, threadGroupCountX, threadGroupCountY, threadGroupCountZ);
-@@ -2926,6 +2960,10 @@ namespace plume {
+@@ -2926,6 +2977,10 @@ namespace plume {
      }
  
      void VulkanCommandList::drawInstanced(uint32_t vertexCountPerInstance, uint32_t instanceCount, uint32_t startVertexLocation, uint32_t startInstanceLocation) {
@@ -141,7 +186,7 @@ index f1dd503..b579364 100644
          assert(activeGraphicsPipelineLayout != nullptr);
          checkActiveRenderPass();
  
-@@ -2933,6 +2971,10 @@ namespace plume {
+@@ -2933,6 +2988,10 @@ namespace plume {
      }
      
      void VulkanCommandList::drawIndexedInstanced(uint32_t indexCountPerInstance, uint32_t instanceCount, uint32_t startIndexLocation, int32_t baseVertexLocation, uint32_t startInstanceLocation) {
@@ -152,7 +197,7 @@ index f1dd503..b579364 100644
          assert(activeGraphicsPipelineLayout != nullptr);
          checkActiveRenderPass();
  
-@@ -2940,17 +2982,24 @@ namespace plume {
+@@ -2940,17 +2999,24 @@ namespace plume {
      }
  
      void VulkanCommandList::setPipeline(const RenderPipeline *pipeline) {

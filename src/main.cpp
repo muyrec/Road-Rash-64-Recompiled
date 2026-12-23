@@ -280,7 +280,7 @@ int main(int argc, char** argv) {
 #if defined(__ANDROID__)
     cfg_dir = SDL_AndroidGetInternalStoragePath();
     rr64::crash_reports_start(cfg_dir.string());
-    fprintf(stderr, "Road Rash 64: Recompiled 1.1.2 starting\n");
+    fprintf(stderr, "Road Rash 64: Recompiled 1.1.3 starting\n");
     if (std::filesystem::exists(cfg_dir / "crashtest")) { std::filesystem::remove(cfg_dir / "crashtest"); fprintf(stderr, "crash test\n"); volatile int* p = nullptr; *p = 1; }
 #else
     char* pref = SDL_GetPrefPath("Muyrec", "RR64Recomp");
@@ -320,7 +320,7 @@ int main(int argc, char** argv) {
 
     recomp::Configuration cfg{};
     cfg.argc = argc; cfg.argv = argv;
-    cfg.project_version = recomp::Version{ 1, 1, 2 };
+    cfg.project_version = recomp::Version{ 1, 1, 3 };
     cfg.rsp_callbacks = { .get_rsp_microcode = get_rsp_microcode };
     cfg.renderer_callbacks = { .create_render_context = rr64::create_render_context };
     cfg.audio_callbacks = { .queue_samples = queue_samples, .get_frames_remaining = frames_remaining, .set_frequency = set_frequency };
