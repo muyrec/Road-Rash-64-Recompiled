@@ -10,8 +10,29 @@ device (about a tenth of a second), then runs that.
 **No game code or data is in this repository or the apps.** The apps contain only a table of
 where each function sits in the ROM (`src/funcmap.inc`, addresses and sizes). The game's audio
 is played by a built-in implementation of the N64 audio microcode (`src/hle/`, from
-mupen64plus-rsp-hle) instead of code from the ROM. You need your own Road Rash 64 (USA) ROM
-(MD5 `28c2373f6d831eec81f6146a809e701b`, any byte order: .z64, .n64 or .v64).
+mupen64plus-rsp-hle) instead of code from the ROM. You need your own Road Rash 64 (USA) ROM; see [The ROM](#the-rom).
+
+## The ROM
+
+Only the US release of Road Rash 64 is supported. Other regions, revisions, hacks and
+"fixed"/patched dumps are refused when you pick the file.
+
+| | |
+|---|---|
+| Game | Road Rash 64 (USA) |
+| Internal name | `ROAD RASH 64` |
+| Game code | `NROE` (revision 0) |
+| Size | 32 MB (33,554,432 bytes, 256 Mbit) |
+| Header CRCs | `F050746C` / `247B820B` |
+| MD5 | `28c2373f6d831eec81f6146a809e701b` |
+| SHA-1 | `87727a298f583ec8325f5655088ff21e37b335b2` |
+| SHA-256 | `74e49e863484b5d17dcbe3891b99f2cafe3cf7511aa1dc5427022f699301db73` |
+| CRC32 | `600b3988` |
+
+The checksums are for the big-endian (.z64) byte order. Byte-swapped (.v64) and little-endian
+(.n64) dumps are also accepted: the app converts them to .z64 before checking, so the same dump
+in another byte order shows different checksums in other tools but works. Your ROM is copied once
+into the app's data folder; after that the original file isn't needed.
 
 ## Features
 
