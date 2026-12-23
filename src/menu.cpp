@@ -5,6 +5,7 @@
 // (render hook). SDL events arrive on the main thread, so ImGui is only touched under `ui`.
 #include <array>
 #include <atomic>
+#include <cfloat>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -196,6 +197,7 @@ bool toggle(const char* label, bool* v) {
     return ImGui::Checkbox((std::string("##") + label).c_str(), v);
 }
 
+std::atomic<float> menu_scroll_pending{ 0.0f };   // touch drag distance to scroll the menu page by
 void draw_menu() {
     ImGuiIO& io = ImGui::GetIO();
     float w = io.DisplaySize.x, h = io.DisplaySize.y;
@@ -223,6 +225,7 @@ void draw_menu() {
     }
     ImGui::Separator();
     ImGui::BeginChild("##page", { 0, 0 }, false);
+    if (float d = menu_scroll_pending.exchange(0.0f); d != 0.0f) ImGui::SetScrollY(ImGui::GetScrollY() - d);
     rr64::Settings s = cur; bool dirty = false;
     if (tab == 0) {
         ImGui::TextWrapped("Paused. Your game continues where you left it when you resume.");
@@ -332,24 +335,31 @@ void draw_menu_button() {
 // The menu is driven by touch on phones: ImGui only knows mice, and Android's touch-to-mouse
 // conversion is off (so steering never clicks things), so hand it the first finger as a mouse.
 // Dragging up and down also scrolls, for the longer pages. Called under `ui`.
-SDL_FingerID menu_finger = -1; float menu_last_y = 0;
+// Touch in the menu: a tap is a click; dragging scrolls the page directly (1:1 with the finger) and
+// cancels the click, so buttons under the finger don't fire.
+SDL_FingerID menu_finger = -1; float menu_start_y = 0, menu_last_y = 0; bool menu_dragging = false;
 void menu_touch(const SDL_Event& e, float x, float y) {
     ImGuiIO& io = ImGui::GetIO();
     if (e.type == SDL_FINGERDOWN && menu_finger == -1) {
-        menu_finger = e.tfinger.fingerId; menu_last_y = y;
+        menu_finger = e.tfinger.fingerId; menu_start_y = menu_last_y = y; menu_dragging = false;
         io.AddMouseSourceEvent(ImGuiMouseSource_TouchScreen);
         io.AddMousePosEvent(x, y);
         io.AddMouseButtonEvent(0, true);
     } else if (e.tfinger.fingerId == menu_finger) {
         io.AddMouseSourceEvent(ImGuiMouseSource_TouchScreen);
-        io.AddMousePosEvent(x, y);
         if (e.type == SDL_FINGERMOTION) {
-            float dy = y - menu_last_y; menu_last_y = y;
-            float line = ImGui::GetFontSize() > 0 ? ImGui::GetFontSize() * 2.0f : 40.0f;
-            if (dy != 0) io.AddMouseWheelEvent(0, dy / line);
+            float threshold = ImGui::GetFontSize() > 0 ? ImGui::GetFontSize() * 0.6f : 12.0f;
+            if (!menu_dragging && std::fabs(y - menu_start_y) > threshold) {
+                menu_dragging = true;
+                io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);   // release away from the button: no click
+                io.AddMouseButtonEvent(0, false);
+                menu_last_y = menu_start_y;
+            }
+            if (menu_dragging) { menu_scroll_pending.fetch_add(y - menu_last_y); menu_last_y = y; }
+            else io.AddMousePosEvent(x, y);
         } else if (e.type == SDL_FINGERUP) {
-            io.AddMouseButtonEvent(0, false);
-            menu_finger = -1;
+            if (!menu_dragging) { io.AddMousePosEvent(x, y); io.AddMouseButtonEvent(0, false); }
+            menu_finger = -1; menu_dragging = false;
         }
     }
 }
@@ -450,6 +460,20 @@ bool rr64::menu_handle_event(const void* ev) {
 }
 
 // Main-thread work the menu asked for (window changes and quitting).
+#ifdef __ANDROID__
+// Android takes the window surface away while the app is in the background (recent apps, switching
+// apps). Told straight away, not through the event queue, so the renderer lets go of it in time and
+// makes a new one when the app comes back (otherwise the screen stays black).
+static int SDLCALL app_lifecycle(void*, SDL_Event* e) {
+    if (e->type == SDL_APP_WILLENTERBACKGROUND || e->type == SDL_APP_DIDENTERBACKGROUND) plume::setAndroidSurfaceLost(true);
+    else if (e->type == SDL_APP_DIDENTERFOREGROUND) plume::setAndroidSurfaceLost(false);
+    return 1;
+}
+void rr64::watch_app_lifecycle() { SDL_AddEventWatch(app_lifecycle, nullptr); }
+#else
+void rr64::watch_app_lifecycle() {}
+#endif
+
 void rr64::menu_main_thread() {
     if (fullscreen_dirty.exchange(false) && window)
         SDL_SetWindowFullscreen(window, cur.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);

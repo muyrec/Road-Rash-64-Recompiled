@@ -74,10 +74,52 @@ index 9dcfedf..1f863f3 100644
  #elif defined(PLUME_SDL_VULKAN_ENABLED)
      typedef SDL_Window *RenderWindow;
 diff --git a/plume_vulkan.cpp b/plume_vulkan.cpp
-index f1dd503..13e38cb 100644
+index f1dd503..b579364 100644
 --- a/plume_vulkan.cpp
 +++ b/plume_vulkan.cpp
-@@ -2886,6 +2886,10 @@ namespace plume {
+@@ -1,3 +1,4 @@
++#include <atomic>
+ //
+ // plume
+ //
+@@ -2309,7 +2310,36 @@ namespace plume {
+         }
+     }
+ 
++#if defined(__ANDROID__) && defined(PLUME_SDL_VULKAN_ENABLED)
++    // Android destroys the app's window surface when it goes to the background and gives it a new one when
++    // it comes back. The app sets this while in the background: the swap chain then lets go of its surface,
++    // and makes a new one from the window once it's cleared.
++    std::atomic<bool> AndroidSurfaceLost{ false };
++    void setAndroidSurfaceLost(bool lost) { AndroidSurfaceLost = lost; }
++#endif
++
+     bool VulkanSwapChain::resize() {
++#if defined(__ANDROID__) && defined(PLUME_SDL_VULKAN_ENABLED)
++        if (AndroidSurfaceLost) {
++            if (surface != VK_NULL_HANDLE) {
++                vkDeviceWaitIdle(commandQueue->device->vk);
++                releaseImageViews();
++                releaseSwapChain();
++                vkDestroySurfaceKHR(commandQueue->device->renderInterface->instance, surface, nullptr);
++                surface = VK_NULL_HANDLE;
++            }
++
++            return false;
++        }
++
++        if (surface == VK_NULL_HANDLE) {
++            if (SDL_Vulkan_CreateSurface(desc.renderWindow, commandQueue->device->renderInterface->instance, &surface) == SDL_FALSE) {
++                surface = VK_NULL_HANDLE;
++                return false;
++            }
++        }
++#endif
++
+         getWindowSize(width, height);
+ 
+         // Don't recreate the swap chain at all if the window doesn't have a valid size.
+@@ -2886,6 +2916,10 @@ namespace plume {
      }
  
      void VulkanCommandList::dispatch(uint32_t threadGroupCountX, uint32_t threadGroupCountY, uint32_t threadGroupCountZ) {
@@ -88,7 +130,7 @@ index f1dd503..13e38cb 100644
          assert(activeComputePipelineLayout != nullptr);
  
          vkCmdDispatch(vk, threadGroupCountX, threadGroupCountY, threadGroupCountZ);
-@@ -2926,6 +2930,10 @@ namespace plume {
+@@ -2926,6 +2960,10 @@ namespace plume {
      }
  
      void VulkanCommandList::drawInstanced(uint32_t vertexCountPerInstance, uint32_t instanceCount, uint32_t startVertexLocation, uint32_t startInstanceLocation) {
@@ -99,7 +141,7 @@ index f1dd503..13e38cb 100644
          assert(activeGraphicsPipelineLayout != nullptr);
          checkActiveRenderPass();
  
-@@ -2933,6 +2941,10 @@ namespace plume {
+@@ -2933,6 +2971,10 @@ namespace plume {
      }
      
      void VulkanCommandList::drawIndexedInstanced(uint32_t indexCountPerInstance, uint32_t instanceCount, uint32_t startIndexLocation, int32_t baseVertexLocation, uint32_t startInstanceLocation) {
@@ -110,7 +152,7 @@ index f1dd503..13e38cb 100644
          assert(activeGraphicsPipelineLayout != nullptr);
          checkActiveRenderPass();
  
-@@ -2940,17 +2952,24 @@ namespace plume {
+@@ -2940,17 +2982,24 @@ namespace plume {
      }
  
      void VulkanCommandList::setPipeline(const RenderPipeline *pipeline) {
@@ -137,10 +179,22 @@ index f1dd503..13e38cb 100644
              break;
          }
 diff --git a/plume_vulkan.h b/plume_vulkan.h
-index 0a1edbe..52b4cd0 100644
+index 0a1edbe..5dfc462 100644
 --- a/plume_vulkan.h
 +++ b/plume_vulkan.h
-@@ -294,6 +294,7 @@ namespace plume {
+@@ -221,6 +221,11 @@ namespace plume {
+         static VkDescriptorPool createDescriptorPool(VulkanDevice *device, const std::unordered_map<VkDescriptorType, uint32_t> &typeCounts, bool lastRangeIsBoundless);
+     };
+ 
++#if defined(__ANDROID__) && defined(PLUME_SDL_VULKAN_ENABLED)
++    // Call with true when the app goes to the background on Android and false when it comes back.
++    void setAndroidSurfaceLost(bool lost);
++#endif
++
+     struct VulkanSwapChain : RenderSwapChain {
+         RenderSwapChainDesc desc;
+         VkSwapchainKHR vk = VK_NULL_HANDLE;
+@@ -294,6 +299,7 @@ namespace plume {
      };
  
      struct VulkanCommandList : RenderCommandList {
