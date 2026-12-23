@@ -1,12 +1,16 @@
 # Road Rash 64: Recompiled
 
-A native PC and Android version of **Road Rash 64 (USA, N64)**, made by statically recompiling
-the game's code to C with [N64Recomp](https://github.com/N64Recomp/N64Recomp) and running it on
+A native PC and Android version of **Road Rash 64 (USA, N64)**, made with
+[N64Recomp](https://github.com/N64Recomp/N64Recomp)'s recompiler, running on
 [N64ModernRuntime](https://github.com/N64Recomp/N64ModernRuntime) with the
-[RT64](https://github.com/rt64/rt64) renderer. It is not an emulator: the game's MIPS code is
-turned into C once, at build time, and compiled for your device.
+[RT64](https://github.com/rt64/rt64) renderer. It is not an emulator: when the game starts, the
+app reads the game's code from your ROM and recompiles all of it into native code for your
+device (about a tenth of a second), then runs that.
 
-**No game data is in this repository or the apps.** You need your own Road Rash 64 (USA) ROM
+**No game code or data is in this repository or the apps.** The apps contain only a table of
+where each function sits in the ROM (`src/funcmap.inc`, addresses and sizes). The game's audio
+is played by a built-in implementation of the N64 audio microcode (`src/hle/`, from
+mupen64plus-rsp-hle) instead of code from the ROM. You need your own Road Rash 64 (USA) ROM
 (MD5 `28c2373f6d831eec81f6146a809e701b`, any byte order: .z64, .n64 or .v64).
 
 ## Features
@@ -44,8 +48,9 @@ You need CMake 3.20+, Ninja, Python 3, Git and Clang (Linux/Android) or MinGW-w6
 
 ```sh
 tools/setup-deps.sh                     # fetch the libraries into lib/ and apply patches/
-tools/generate.sh /path/to/rr64.z64     # your ROM -> RecompiledFuncs/ and rsp/aspMain.cpp
 ```
+
+No ROM is needed to build.
 
 **Linux:** `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ && ninja -C build`
 (needs SDL2, GTK 3 and X11 development packages).
@@ -60,9 +65,17 @@ Your signing key `release.keystore` is made on the first build; keep it, updates
 `tools/analysis/` has the scripts that mapped the game's code: finding all 1,600 functions
 (including ones only reached through function pointers), naming the libultra functions, and
 choosing which N64 OS internals to leave out because the runtime replaces them. Their output is
-`tools/recomp/` (addresses and sizes only), which `tools/generate.sh` feeds to N64Recomp.
-The game-specific code is in `src/`: the controller pak (`pak.cpp`), menu, cheats and touch
+`tools/recomp/` (addresses and sizes only); `tools/recomp/make_funcmap.py` turns it into
+`src/funcmap.inc`. The game-specific code is in `src/`: recompiling the game at start-up
+(`live.cpp`), audio (`audio_hle.cpp`), the controller pak (`pak.cpp`), menu, cheats and touch
 controls (`menu.cpp`), input (`input.cpp`) and the RT64 hookup (`render.cpp`).
+
+For development, `tools/generate.sh your-rom.z64` still produces the build-time C version of the
+game code and audio microcode (kept out of the repository). They are only used by two checks:
+`tools/livetest/` runs every game function through both the on-device recompiler and the C
+version, on x86-64 and arm64, and compares the results; and building with
+`-DRR64_AUDIO_COMPARE=ON` and running with `RR64_AUDIO_COMPARE=1` plays every audio task through
+both the built-in audio player and the recompiled microcode and reports differences.
 
 ## Licence
 

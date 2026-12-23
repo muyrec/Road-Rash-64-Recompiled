@@ -17,6 +17,7 @@ apply() {  # dir patch
   else echo "already patched: $1"; fi
 }
 apply lib/N64ModernRuntime patches/N64ModernRuntime.patch
+apply lib/N64ModernRuntime/N64Recomp patches/N64Recomp.patch
 apply lib/rt64 patches/rt64.patch
 apply lib/rt64/src/contrib/plume patches/rt64-plume.patch
 apply lib/rt64/src/contrib/zstd patches/rt64-zstd.patch

@@ -1,10 +1,9 @@
 #!/bin/bash
 # Builds the Windows (x64) version on Linux with MinGW-w64 -> out/RR64-Recompiled-Windows.zip
-# Needs: the generated game code (tools/generate.sh), lib/ from tools/setup-deps.sh, CMake, Ninja,
+# Needs: lib/ from tools/setup-deps.sh, CMake, Ninja,
 # and g++-mingw-w64-x86-64-posix.
 set -euo pipefail
 cd "$(dirname "$0")"
-[ -f RecompiledFuncs/lookup.cpp ] || { echo "Run tools/generate.sh with your ROM first."; exit 1; }
 HOST=build-host; [ -x $HOST/file_to_c ] || { cmake -S lib/rt64/src/tools/file_to_c -B $HOST -G Ninja >/dev/null && ninja -C $HOST >/dev/null; }
 B=build-windows
 cmake -S . -B $B -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake \

@@ -1,7 +1,7 @@
 #!/bin/bash
-# Turns YOUR Road Rash 64 (USA) ROM into the recompiled game code this project builds:
-#   RecompiledFuncs/*.c and rsp/aspMain.cpp
-# Nothing from the game is in this repository; run this once before building.
+# Development only (not needed to build the app): turns YOUR Road Rash 64 (USA) ROM into the
+# build-time C version of the game code and audio microcode, RecompiledFuncs/*.c and rsp/aspMain.cpp,
+# for the checks in tools/livetest/ and RR64_AUDIO_COMPARE (see README). Never share the output.
 #   tools/generate.sh /path/to/Road\ Rash\ 64\ \(USA\).z64
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -41,4 +41,4 @@ PY
 rm -rf RecompiledFuncs; mkdir -p RecompiledFuncs rsp
 cp $G/out/funcs/* RecompiledFuncs/; cp $G/out/rsp/aspMain.cpp rsp/
 rm -rf $G
-echo "Done: $(ls RecompiledFuncs | wc -l) files in RecompiledFuncs/, and rsp/aspMain.cpp. Now build (see README)."
+echo "Done: $(ls RecompiledFuncs | wc -l) files in RecompiledFuncs/, and rsp/aspMain.cpp."

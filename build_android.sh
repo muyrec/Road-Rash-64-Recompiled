@@ -1,13 +1,12 @@
 #!/bin/bash
 # Builds the Android app: out/RR64-Recompiled-Android.apk (arm64 phones and tablets).
-# Needs: the generated game code (tools/generate.sh your-rom.z64), a JDK, CMake + Ninja,
+# Needs: a JDK, CMake + Ninja,
 # and an Android SDK with build-tools, platform 34 and NDK r27.
 #   ANDROID_SDK_ROOT=/path/to/sdk ./build_android.sh
 set -euo pipefail
 cd "$(dirname "$0")"
 SDK="${ANDROID_SDK_ROOT:?Set ANDROID_SDK_ROOT to your Android SDK folder}"
 BT=$(ls -d "$SDK"/build-tools/* | tail -1); JAR="$SDK/platforms/android-34/android.jar"; NDK=$(ls -d "$SDK"/ndk/* | tail -1)
-[ -f RecompiledFuncs/lookup.cpp ] || { echo "Run tools/generate.sh with your ROM first."; exit 1; }
 
 # 1. host tools (file_to_c) come from a desktop build of RT64
 HOST=build-host; [ -x $HOST/file_to_c ] || { cmake -S lib/rt64/src/tools/file_to_c -B $HOST -G Ninja >/dev/null && ninja -C $HOST >/dev/null; }

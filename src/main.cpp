@@ -31,7 +31,7 @@
 #endif
 #include "recomp.h"
 
-extern "C" void mainproc(uint8_t* rdram, recomp_context* ctx);
+extern "C" recomp_func_t* get_function(int32_t vram);
 
 // The game's boot code (0x80000400): set the stack, clear .bss, call main. On a real N64 main
 // never returns; here the boot thread does return once the game threads are running, so the
@@ -39,11 +39,15 @@ extern "C" void mainproc(uint8_t* rdram, recomp_context* ctx);
 static void rr64_entrypoint(uint8_t* rdram, recomp_context* ctx) {
     ctx->r29 = (gpr)(int32_t)0x803FFFF0;
     for (uint32_t a = 0x800A98C0; a < 0x800F8D00; a += 4) MEM_W(0, (gpr)(int32_t)a) = 0;
-    mainproc(rdram, ctx);
+    get_function((int32_t)0x80009F60)(rdram, ctx);   // mainproc
 }
-gpr get_entrypoint_address();
+
+gpr get_entrypoint_address() { return (gpr)(int32_t)0x80000400u; }
+const char* get_rom_name() { return ".z64"; }
 void rr64_register_overlays();
+#ifdef RR64_AUDIO_COMPARE
 extern RspUcodeFunc aspMain;
+#endif
 
 static SDL_Window* window = nullptr;
 static std::filesystem::path cfg_dir, rom_arg;
@@ -190,8 +194,57 @@ static void update_gfx(void*) {
     rr64::menu_main_thread();
 }
 
+RspExitReason rr64_audio_task(uint8_t* rdram, uint32_t ucode_addr);   // audio_hle.cpp
+
+#ifdef RR64_AUDIO_COMPARE
+// Development aid: runs each audio task with both the microcode recompiled from the ROM (rsp/aspMain.cpp,
+// from tools/generate.sh) and the built-in player, and reports where the results differ. The game keeps
+// the recompiled microcode's result.
+static RspExitReason audio_compare(uint8_t* rdram, uint32_t ucode_addr) {
+    // Both run in their own copy of memory that follows the game's memory except where that player has
+    // written (the two keep their saved state in different layouts). The game gets the built-in player's
+    // results, and the halfwords either player wrote in this task are compared.
+    constexpr size_t RAM = 8 << 20, N = RAM / 2;
+    static std::vector<int16_t> lw(N), hw(N), lb(N), hb(N); static std::vector<uint8_t> lo(N), ho(N);
+    static uint8_t dmem_task[0x1000];
+    static int tasks = 0, bad = 0, worst = 0, big = 0;
+    int16_t* real = (int16_t*)rdram;
+    for (size_t i = 0; i < N; i++) { int16_t v = real[i]; if (!lo[i]) lw[i] = v; if (!ho[i]) hw[i] = v; }
+    lb = lw; hb = hw;
+    memcpy(dmem_task, dmem, 0x1000);
+    RspExitReason r = aspMain((uint8_t*)lw.data(), ucode_addr);
+    memcpy(dmem, dmem_task, 0x1000);
+    rr64_audio_task((uint8_t*)hw.data(), ucode_addr);
+    size_t diff = 0; int maxd = 0; std::string ranges; size_t start = 0, n = 0, last = 0, rmax = 0;
+    for (size_t i = 0; i <= N; i++) {
+        bool lwr = i < N && lw[i] != lb[i], hwr = i < N && hw[i] != hb[i];
+        if (lwr) lo[i] = 1;
+        if (hwr) { ho[i] = 1; real[i] = hw[i]; }
+        bool d = (lwr || hwr) && lw[i] != hw[i];
+        if (d) {
+            int dd = std::abs(lw[i] - hw[i]); diff++; maxd = std::max(maxd, dd);
+            if (!n || i > last + 8) { if (n) ranges += " " + std::to_string(n) + "@" + std::to_string(start * 2) + "/" + std::to_string(rmax); start = i; n = 0; rmax = 0; }
+            n++; last = i; rmax = std::max<size_t>(rmax, dd);
+        }
+        else if (i == N && n) ranges += " " + std::to_string(n) + "@" + std::to_string(start * 2) + "/" + std::to_string(rmax);
+    }
+    tasks++; if (diff) bad++;
+    if (tasks > 3 && maxd > worst) { worst = maxd; fprintf(stderr, "audio task %d: new worst difference %d:%s\n", tasks, maxd, ranges.substr(0, 300).c_str()); }
+    if (maxd > 100 && tasks > 3 && big++ < 1) {
+        const OSTask* t = (const OSTask*)&dmem_task[0xFC0];
+        uint32_t ptr = (uint32_t)(uintptr_t)t->t.data_ptr & 0xFFFFFF, size = t->t.data_size;
+        for (uint32_t i = 0; i < size; i += 8) fprintf(stderr, "  %08x %08x\n", *(uint32_t*)((uint8_t*)lb.data() + ptr + i), *(uint32_t*)((uint8_t*)lb.data() + ptr + i + 4));
+    }
+    if (tasks % 500 == 0) fprintf(stderr, "audio compare: %d tasks, %d with differences\n", tasks, bad);
+    return r;
+}
+#endif
+
 static RspUcodeFunc* get_rsp_microcode(const OSTask* task) {
-    if (task->t.type == M_AUDTASK) return aspMain;
+#ifdef RR64_AUDIO_COMPARE
+    if (task->t.type == M_AUDTASK && getenv("RR64_AUDIO_COMPARE")) return audio_compare;
+#endif
+    if (task->t.type == M_AUDTASK) return rr64_audio_task;
     fprintf(stderr, "Unknown RSP task %" PRIu32 "\n", task->t.type);
     return nullptr;
 }
@@ -202,6 +255,16 @@ static void message_box(const char* msg) {
     __android_log_print(ANDROID_LOG_ERROR, "RR64", "%s", msg);
 #endif
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Road Rash 64", msg, window);
+}
+
+static void message_box(const char* msg);
+// Runs on the game thread once the ROM is loaded, before the game's own code starts.
+static void on_init(uint8_t*, recomp_context*) {
+    std::string err;
+    if (!rr64::recompile_game(err)) {
+        message_box(("Couldn't prepare the game from your ROM: " + err).c_str());
+        std::_Exit(1);
+    }
 }
 
 static void vi_callback() { rr64::apply_cheats(rr64::rdram()); }
@@ -215,7 +278,7 @@ int main(int argc, char** argv) {
 #if defined(__ANDROID__)
     cfg_dir = SDL_AndroidGetInternalStoragePath();
     rr64::crash_reports_start(cfg_dir.string());
-    fprintf(stderr, "Road Rash 64: Recompiled 1.0.5 starting\n");
+    fprintf(stderr, "Road Rash 64: Recompiled 1.1.0 starting\n");
     if (std::filesystem::exists(cfg_dir / "crashtest")) { std::filesystem::remove(cfg_dir / "crashtest"); fprintf(stderr, "crash test\n"); volatile int* p = nullptr; *p = 1; }
 #else
     char* pref = SDL_GetPrefPath("Muyrec", "RR64Recomp");
@@ -248,13 +311,14 @@ int main(int argc, char** argv) {
     game.is_enabled = true;
     game.entrypoint_address = get_entrypoint_address();
     game.entrypoint = rr64_entrypoint;
+    game.on_init_callback = on_init;
     recomp::register_game(game);
     rr64_register_overlays();
     rr64::menu_install_hooks();
 
     recomp::Configuration cfg{};
     cfg.argc = argc; cfg.argv = argv;
-    cfg.project_version = recomp::Version{ 1, 0, 5 };
+    cfg.project_version = recomp::Version{ 1, 1, 0 };
     cfg.rsp_callbacks = { .get_rsp_microcode = get_rsp_microcode };
     cfg.renderer_callbacks = { .create_render_context = rr64::create_render_context };
     cfg.audio_callbacks = { .queue_samples = queue_samples, .get_frames_remaining = frames_remaining, .set_frequency = set_frequency };

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(RR64Recomp LANGUAGES C CXX)
-# Road Rash 64: Recompiled. The game's own code is not in this project: it is generated from the
-# player's ROM by tools/generate.sh, into RecompiledFuncs/ and rsp/.
+# Road Rash 64: Recompiled. The game's own code is not in this project or in the built app: the app
+# reads it from the player's ROM and recompiles it on the device when the game starts (src/live.cpp).
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_CXX_STANDARD 20)
@@ -47,12 +47,6 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
     endif()
 endif()
 
-add_library(RecompiledFuncs STATIC)
-file(GLOB FUNC_SOURCES ${CMAKE_SOURCE_DIR}/RecompiledFuncs/*.c)
-target_sources(RecompiledFuncs PRIVATE ${FUNC_SOURCES} ${CMAKE_SOURCE_DIR}/src/patches.c)
-target_include_directories(RecompiledFuncs PRIVATE ${RUNTIME_INCLUDES} ${CMAKE_SOURCE_DIR}/RecompiledFuncs)
-target_compile_options(RecompiledFuncs PRIVATE -fno-strict-aliasing -Wno-unused-variable -Wno-unused-but-set-variable -Wno-implicit-function-declaration -Wno-all)
-
 # the menu font (Anton, SIL Open Font License), embedded as a C array
 set(FONT_TTF ${CMAKE_SOURCE_DIR}/assets/fonts/Anton-Regular.ttf)
 set(FONT_H ${CMAKE_BINARY_DIR}/generated/font_anton.h)
@@ -65,13 +59,22 @@ file(WRITE ${FONT_H} "#pragma once\nstatic const unsigned char FONT_ANTON[] = {$
 set(APP_SOURCES
     src/main.cpp
     src/render.cpp
-    src/overlays.cpp
+    src/live.cpp
     src/input.cpp
     src/pak.cpp
     src/crash_android.cpp
     src/menu.cpp
-    rsp/aspMain.cpp
-    RecompiledFuncs/lookup.cpp)
+    src/audio_hle.cpp
+    src/hle/alist.c
+    src/hle/alist_naudio.c
+    src/hle/audio.c
+    src/hle/memory.c)
+# Development only: compare the built-in audio player against the microcode recompiled from your ROM
+# (needs rsp/aspMain.cpp from tools/generate.sh). Never on for builds you share.
+option(RR64_AUDIO_COMPARE "Build the audio comparison aid" OFF)
+if (RR64_AUDIO_COMPARE)
+    list(APPEND APP_SOURCES rsp/aspMain.cpp)
+endif()
 if (ANDROID)
     # SDLActivity loads libmain.so and calls SDL_main
     add_library(RR64Recomp SHARED ${APP_SOURCES})
@@ -84,9 +87,12 @@ else()
     add_executable(RR64Recomp ${APP_SOURCES})
     set_target_properties(RR64Recomp PROPERTIES OUTPUT_NAME RR64Recompiled)
 endif()
-target_include_directories(RR64Recomp PRIVATE ${RUNTIME_INCLUDES} ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/RecompiledFuncs
+target_include_directories(RR64Recomp PRIVATE ${RUNTIME_INCLUDES} ${CMAKE_SOURCE_DIR}/src
     ${CMAKE_SOURCE_DIR}/lib/rt64/src ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/hlslpp/include
     ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/plume ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/imgui ${CMAKE_BINARY_DIR}/rt64/src ${CMAKE_BINARY_DIR}/generated)
+if (RR64_AUDIO_COMPARE)
+    target_compile_definitions(RR64Recomp PRIVATE RR64_AUDIO_COMPARE)
+endif()
 target_compile_definitions(RR64Recomp PRIVATE VK_NO_PROTOTYPES IMGUI_IMPL_VULKAN_NO_PROTOTYPES HLSL_CPU)
 if (WIN32)
     target_include_directories(RR64Recomp PRIVATE ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/dxc/inc)
@@ -97,7 +103,7 @@ endif()
 if(RT64_SDL_WINDOW_VULKAN AND NOT WIN32)
     target_compile_definitions(RR64Recomp PRIVATE PLUME_SDL_VULKAN_ENABLED RT64_SDL_WINDOW_VULKAN)
 endif()
-target_link_libraries(RR64Recomp PRIVATE RecompiledFuncs librecomp ultramodern rt64)
+target_link_libraries(RR64Recomp PRIVATE librecomp ultramodern rt64 N64Recomp LiveRecomp)
 
 if (ANDROID)
     target_link_libraries(RR64Recomp PRIVATE SDL2::SDL2 android log)

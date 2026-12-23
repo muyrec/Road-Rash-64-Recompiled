@@ -9,6 +9,7 @@
 struct SDL_Window;
 
 namespace rr64 {
+    bool recompile_game(std::string& error);   // live.cpp: builds the game code from the ROM
     // render.cpp
     std::unique_ptr<ultramodern::renderer::RendererContext> create_render_context(uint8_t* rdram, ultramodern::renderer::WindowHandle window, bool developer);
 
