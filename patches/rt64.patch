@@ -184,6 +184,26 @@ index 08f83e5..2bfdba4 100755
          static_assert(false && "Android unimplemented");
  #   elif defined(__linux__) || defined(__APPLE__)
          if (SDL_VideoInit(nullptr) != 0) {
+diff --git a/src/hle/rt64_game_frame.cpp b/src/hle/rt64_game_frame.cpp
+index 87392d0..257361f 100644
+--- a/src/hle/rt64_game_frame.cpp
++++ b/src/hle/rt64_game_frame.cpp
+@@ -453,6 +453,15 @@ namespace RT64 {
+                 const Workload &prevWorkload = workloadQueue.workloads[prevProjIndices.workloadIndex];
+                 const FramebufferPair &prevFbPair = prevWorkload.fbPairs[prevProjIndices.fbPairIndex];
+                 const Projection &prevProj = prevFbPair.projections[prevProjIndices.projectionIndex];
++                // Skip the match if the indices don't refer to valid data (seen with the game's own widescreen
++                // modes, where they caused a crash).
++                if ((curProj.transformsIndex >= curWorkload.drawData.viewProjTransformGroups.size()) ||
++                    (prevProj.transformsIndex >= prevWorkload.drawData.viewProjTransformGroups.size()) ||
++                    (curWorkload.drawData.viewProjTransformGroups[curProj.transformsIndex] >= curWorkload.drawData.transformGroups.size()) ||
++                    (prevWorkload.drawData.viewProjTransformGroups[prevProj.transformsIndex] >= prevWorkload.drawData.transformGroups.size())) {
++                    continue;
++                }
++
+                 const hlslpp::float4x4 &curView = curWorkload.drawData.viewTransforms[curProj.transformsIndex];
+                 const hlslpp::float4x4 &prevView = prevWorkload.drawData.viewTransforms[prevProj.transformsIndex];
+                 const uint32_t curProjGroupIndex = curWorkload.drawData.viewProjTransformGroups[curProj.transformsIndex];
 diff --git a/src/hle/rt64_present_queue.cpp b/src/hle/rt64_present_queue.cpp
 index 2afdfe2..07fe634 100644
 --- a/src/hle/rt64_present_queue.cpp
@@ -197,6 +217,89 @@ index 2afdfe2..07fe634 100644
  
                  Present &present = presents[processCursor];
                  ext.workloadQueue->waitForWorkloadId(present.workloadId);
+diff --git a/src/render/rt64_framebuffer_renderer.cpp b/src/render/rt64_framebuffer_renderer.cpp
+index 133c039..f860273 100644
+--- a/src/render/rt64_framebuffer_renderer.cpp
++++ b/src/render/rt64_framebuffer_renderer.cpp
+@@ -1,3 +1,5 @@
++#include <map>
++#include <algorithm>
+ //
+ // RT64
+ //
+@@ -1450,6 +1452,58 @@ namespace RT64 {
+         uint32_t vertexTestZFaceIndicesStart = 0;
+         int32_t vertexTestZCallIndex = -1;
+         RenderViewport viewportClip;
++
++        // Backdrops drawn as rows of rectangles with a 3D scene (such as a sky made of tiles): rows whose
++        // rectangles together span the whole scissor width are stretched to the full width when widening,
++        // like single rectangles that span it, instead of staying in the original 4:3 area.
++        std::vector<std::pair<int32_t, int32_t>> backdropRows;
++        if (aspectRatioScale != 1.0f) {
++            bool hasPerspective = false;
++            for (uint32_t pr = 0; pr < fbPair.projectionCount; pr++) {
++                hasPerspective = hasPerspective || (fbPair.projections[pr].type == Projection::Type::Perspective);
++            }
++
++            std::map<std::pair<int32_t, int32_t>, std::vector<std::pair<int32_t, int32_t>>> rows;
++            for (uint32_t pr = 0; hasPerspective && (pr < fbPair.projectionCount); pr++) {
++                const Projection &proj = fbPair.projections[pr];
++                if (proj.type != Projection::Type::Rectangle) {
++                    continue;
++                }
++
++                for (uint32_t d = 0; d < proj.gameCallCount; d++) {
++                    const GameCall &call = proj.gameCalls[d];
++                    if ((call.callDesc.rectLeftOrigin != G_EX_ORIGIN_NONE) || (call.callDesc.rectRightOrigin != G_EX_ORIGIN_NONE) || (call.callDesc.rectAspect != G_EX_ASPECT_AUTO)) {
++                        continue;
++                    }
++
++                    const FixedRect &r = call.callDesc.rect;
++                    rows[{ r.uly, r.lry }].push_back({ r.ulx, r.lrx });
++                }
++            }
++
++            for (auto &row : rows) {
++                auto &spans = row.second;
++                if (spans.size() < 2) {
++                    continue;
++                }
++
++                std::sort(spans.begin(), spans.end());
++                int32_t reach = spans[0].first;
++                bool covered = (reach <= fbPair.scissorRect.ulx);
++                for (const auto &span : spans) {
++                    if (span.first > reach) {
++                        break;
++                    }
++
++                    reach = std::max(reach, span.second);
++                }
++
++                if (covered && (reach >= fbPair.scissorRect.lrx)) {
++                    backdropRows.push_back(row.first);
++                }
++            }
++        }
++
+         for (uint32_t pr = 0; (pr < fbPair.projectionCount) && (globalCallIndex < p.maxGameCall); pr++) {
+             const Projection &proj = fbPair.projections[pr];
+             if (proj.scissorRect.isNull()) {
+@@ -1645,7 +1699,12 @@ namespace RT64 {
+                             // The call's scissor spans the whole width of the framebuffer pair scissor. The rect must not be using extended origins.
+                             const bool regularOrigins = (call.callDesc.rectLeftOrigin == G_EX_ORIGIN_NONE) && (call.callDesc.rectRightOrigin == G_EX_ORIGIN_NONE);
+                             const bool coversScissorWidth = regularOrigins && (call.callDesc.rect.ulx <= fbPair.scissorRect.ulx) && (call.callDesc.rect.lrx >= fbPair.scissorRect.lrx);
+-                            if ((tileCopiesUsed || coversScissorWidth || call.callDesc.rectAspect == G_EX_ASPECT_STRETCH) && (call.callDesc.rectAspect != G_EX_ASPECT_ADJUST)) {
++                            bool backdropRow = false;
++                            for (const auto &row : backdropRows) {
++                                backdropRow = backdropRow || (regularOrigins && (row.first == call.callDesc.rect.uly) && (row.second == call.callDesc.rect.lry));
++                            }
++
++                            if ((tileCopiesUsed || coversScissorWidth || backdropRow || call.callDesc.rectAspect == G_EX_ASPECT_STRETCH) && (call.callDesc.rectAspect != G_EX_ASPECT_ADJUST)) {
+                                 invRatioScale = 1.0f;
+                             }
+                             else {
 diff --git a/src/render/rt64_native_target.cpp b/src/render/rt64_native_target.cpp
 index 6891b7b..f18ecfc 100644
 --- a/src/render/rt64_native_target.cpp

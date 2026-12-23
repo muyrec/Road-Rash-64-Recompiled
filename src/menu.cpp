@@ -458,7 +458,11 @@ void rr64::menu_main_thread() {
 
 // Once per VI from the runtime: write enabled cheat values, like a GameShark does.
 void rr64::apply_cheats(uint8_t* rdram) {
+    // The game's own "Game resolution" option (0 normal, 1 wide, 2 letterbox, 3 high res) is kept at
+    // normal: the app's Widescreen setting gives a true 16:9 picture instead, and the game's wide and
+    // other modes don't work with the renderer (black screen or crash, and a sky that doesn't fill the screen).
     if (!rdram || !ultramodern::is_game_started()) return;
+    MEM_B(0, (gpr)(int32_t)0x8009CC57) = 0;
     for (size_t i = 0; i < CHEATS.size(); i++) {
         if (!cheat_on[i]) continue;
         for (auto& w : CHEATS[i].writes) {
